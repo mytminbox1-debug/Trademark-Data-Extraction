@@ -84,16 +84,26 @@ def _auto_migrate() -> None:
             with engine.begin() as conn:
                 conn.execute(text("ALTER TABLE trademark_records ADD COLUMN requested_by VARCHAR(64) DEFAULT ''"))
 
-    # Remove unique constraint on application_number in scrape_queue and trademark_records
+    # Remove unique constraint AND unique indexes on application_number
     # (same app can be scraped by different users now)
-    # SQLAlchemy create_all won't remove existing constraints, so we handle it via raw SQL
     for table_name in ("scrape_queue", "trademark_records"):
         if table_name in insp.get_table_names():
+            # Drop unique constraints
             unique_constraints = insp.get_unique_constraints(table_name)
             for uc in unique_constraints:
                 if "application_number" in uc.get("column_names", []):
                     with engine.begin() as conn:
                         conn.execute(text(f"ALTER TABLE {table_name} DROP CONSTRAINT IF EXISTS {uc['name']}"))
+            # Drop unique indexes (get_unique_constraints misses these)
+            indexes = insp.get_indexes(table_name)
+            for idx in indexes:
+                if idx.get("unique") and "application_number" in idx.get("column_names", []):
+                    idx_name = idx["name"]
+                    with engine.begin() as conn:
+                        conn.execute(text(f"DROP INDEX IF EXISTS {idx_name}"))
+                    # Recreate as non-unique index
+                    with engine.begin() as conn:
+                        conn.execute(text(f"CREATE INDEX IF NOT EXISTS ix_{table_name}_app_number ON {table_name} (application_number)"))
 
 
 def _seed_env_users() -> None:
@@ -178,14 +188,25 @@ def save_queue_dataframe(dataframe: pd.DataFrame, username: str = "") -> None:
             session.query(QueueItem).filter(QueueItem.requested_by == username).delete()
         else:
             session.query(QueueItem).delete()
+        session.flush()  # Ensure deletes are applied before inserts
         for _, row in dataframe.iterrows():
             number = str(row.get("trademark Numbers", "")).strip()
             if number and number.lower() != "nan":
-                session.add(QueueItem(
-                    application_number=number,
-                    status=str(row.get("status", "Pending")),
-                    requested_by=str(row.get("requested_by", username))
-                ))
+                # Check if this application_number already exists (from another user)
+                existing = session.scalar(
+                    select(QueueItem).where(
+                        QueueItem.application_number == number,
+                        QueueItem.requested_by == username
+                    )
+                )
+                if existing:
+                    existing.status = str(row.get("status", "Pending"))
+                else:
+                    session.add(QueueItem(
+                        application_number=number,
+                        status=str(row.get("status", "Pending")),
+                        requested_by=str(row.get("requested_by", username))
+                    ))
 
 
 # ---- User-Scoped Trademark Records ----
