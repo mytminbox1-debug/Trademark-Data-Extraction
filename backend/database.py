@@ -1,0 +1,257 @@
+"""PostgreSQL persistence for queue records, extracted trademark data, and users."""
+import json
+import os
+from datetime import datetime, timezone
+
+import bcrypt
+import pandas as pd
+from sqlalchemy import DateTime, Integer, String, create_engine, func, select
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
+
+from backend.config import DATABASE_URL, INPUT_EXCEL_PATH, OUTPUT_JSON_PATH
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    username: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(256), nullable=False)
+    full_name: Mapped[str] = mapped_column(String(128), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class QueueItem(Base):
+    __tablename__ = "scrape_queue"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    application_number: Mapped[str] = mapped_column(String(64), index=True)
+    status: Mapped[str] = mapped_column(String(32), default="Pending")
+    requested_by: Mapped[str] = mapped_column(String(64), default="", server_default="", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+
+class TrademarkRecord(Base):
+    __tablename__ = "trademark_records"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    application_number: Mapped[str] = mapped_column(String(64), index=True)
+    requested_by: Mapped[str] = mapped_column(String(64), default="", server_default="", index=True)
+    data: Mapped[dict] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+
+if not DATABASE_URL:
+    raise RuntimeError("DATABASE_URL is not configured in .env")
+
+engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
+
+
+def init_db() -> None:
+    Base.metadata.create_all(engine)
+    _auto_migrate()
+    _seed_env_users()
+
+
+def _auto_migrate() -> None:
+    """Add missing tables and columns for existing databases."""
+    from sqlalchemy import inspect as sa_inspect, text
+    insp = sa_inspect(engine)
+
+    # Create users table if it doesn't exist
+    if "users" not in insp.get_table_names():
+        User.__table__.create(engine)
+
+    # Add requested_by column to scrape_queue if missing
+    if "scrape_queue" in insp.get_table_names():
+        cols = [c["name"] for c in insp.get_columns("scrape_queue")]
+        if "requested_by" not in cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE scrape_queue ADD COLUMN requested_by VARCHAR(64) DEFAULT ''"))
+
+    # Add requested_by column to trademark_records if missing
+    if "trademark_records" in insp.get_table_names():
+        cols = [c["name"] for c in insp.get_columns("trademark_records")]
+        if "requested_by" not in cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE trademark_records ADD COLUMN requested_by VARCHAR(64) DEFAULT ''"))
+
+    # Remove unique constraint on application_number in scrape_queue and trademark_records
+    # (same app can be scraped by different users now)
+    # SQLAlchemy create_all won't remove existing constraints, so we handle it via raw SQL
+    for table_name in ("scrape_queue", "trademark_records"):
+        if table_name in insp.get_table_names():
+            unique_constraints = insp.get_unique_constraints(table_name)
+            for uc in unique_constraints:
+                if "application_number" in uc.get("column_names", []):
+                    with engine.begin() as conn:
+                        conn.execute(text(f"ALTER TABLE {table_name} DROP CONSTRAINT IF EXISTS {uc['name']}"))
+
+
+def _seed_env_users() -> None:
+    """Create users from .env USER_1, USER_2, etc."""
+    for key in ("USER_1", "USER_2", "USER_3", "USER_4", "USER_5"):
+        raw = os.getenv(key, "")
+        if not raw:
+            continue
+        parts = raw.split(":", 2)
+        if len(parts) < 2:
+            continue
+        username = parts[0].strip()
+        password = parts[1].strip()
+        full_name = parts[2].strip() if len(parts) > 2 else username
+
+        with SessionLocal() as session:
+            existing = session.scalar(select(User).where(User.username == username))
+        if existing:
+            continue
+
+        hashed = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+        with SessionLocal.begin() as session:
+            session.add(User(username=username, password_hash=hashed, full_name=full_name))
+        print(f"[INFO] Created user '{username}' ({full_name})")
+
+
+def verify_user(username: str, password: str):
+    """Verify credentials. Returns user dict on success, None on failure."""
+    with SessionLocal() as session:
+        user = session.scalar(select(User).where(User.username == username))
+    if not user:
+        return None
+    if bcrypt.checkpw(password.encode("utf-8"), user.password_hash.encode("utf-8")):
+        return {"id": user.id, "username": user.username, "full_name": user.full_name}
+    return None
+
+
+def create_user(username: str, password: str, full_name: str = "") -> dict | None:
+    """Create a new user. Returns user dict or None if username already taken."""
+    with SessionLocal() as session:
+        existing = session.scalar(select(User).where(User.username == username))
+        if existing:
+            return None
+
+    hashed = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+    with SessionLocal.begin() as session:
+        user = User(username=username, password_hash=hashed, full_name=full_name or username)
+        session.add(user)
+        session.flush()
+        return {"id": user.id, "username": user.username, "full_name": user.full_name}
+
+
+# ---- User-Scoped Queue Operations ----
+
+def load_queue_dataframe(username: str = "") -> pd.DataFrame:
+    with SessionLocal() as session:
+        query = select(QueueItem).order_by(QueueItem.id)
+        if username:
+            query = query.where(QueueItem.requested_by == username)
+        rows = session.scalars(query).all()
+    return pd.DataFrame([
+        {"trademark Numbers": row.application_number, "status": row.status, "requested_by": row.requested_by or ""}
+        for row in rows
+    ], columns=["trademark Numbers", "status", "requested_by"])
+
+
+def get_queue_counts(username: str = "") -> tuple[int, int]:
+    with SessionLocal() as session:
+        query = select(
+            func.count(QueueItem.id),
+            func.count(QueueItem.id).filter(QueueItem.status == "Done"),
+        )
+        if username:
+            query = query.where(QueueItem.requested_by == username)
+        total, completed = session.execute(query).one()
+    return total, completed
+
+
+def save_queue_dataframe(dataframe: pd.DataFrame, username: str = "") -> None:
+    with SessionLocal.begin() as session:
+        if username:
+            session.query(QueueItem).filter(QueueItem.requested_by == username).delete()
+        else:
+            session.query(QueueItem).delete()
+        for _, row in dataframe.iterrows():
+            number = str(row.get("trademark Numbers", "")).strip()
+            if number and number.lower() != "nan":
+                session.add(QueueItem(
+                    application_number=number,
+                    status=str(row.get("status", "Pending")),
+                    requested_by=str(row.get("requested_by", username))
+                ))
+
+
+# ---- User-Scoped Trademark Records ----
+
+def load_trademark_records(username: str = "") -> list:
+    with SessionLocal() as session:
+        query = select(TrademarkRecord).order_by(TrademarkRecord.id)
+        if username:
+            query = query.where(TrademarkRecord.requested_by == username)
+        rows = session.scalars(query).all()
+    return [row.data for row in rows]
+
+
+def get_record_counts(username: str = "") -> tuple[int, int]:
+    with SessionLocal() as session:
+        query = select(TrademarkRecord.data)
+        if username:
+            query = query.where(TrademarkRecord.requested_by == username)
+        records = session.scalars(query).all()
+    document_count = sum(
+        len(record.get("Document Info", []))
+        for record in records
+        if isinstance(record, dict) and isinstance(record.get("Document Info"), list)
+    )
+    return len(records), document_count
+
+
+def save_trademark_records(records: list, username: str = "") -> None:
+    with SessionLocal.begin() as session:
+        for record in records:
+            if not isinstance(record, dict):
+                continue
+            application_number = str(record.get("Application Number", "")).strip()
+            owner = record.get("Requested By", username) or username
+            if not application_number:
+                continue
+            # Find existing record for this app + this user
+            existing = session.scalar(
+                select(TrademarkRecord).where(
+                    TrademarkRecord.application_number == application_number,
+                    TrademarkRecord.requested_by == owner
+                )
+            )
+            if existing:
+                existing.data = record
+            else:
+                session.add(TrademarkRecord(
+                    application_number=application_number,
+                    requested_by=owner,
+                    data=record
+                ))
+
+
+def clear_user_data(username: str) -> None:
+    """Clear all queue items and records for a specific user."""
+    with SessionLocal.begin() as session:
+        session.query(QueueItem).filter(QueueItem.requested_by == username).update({QueueItem.status: "Pending"})
+        session.query(TrademarkRecord).filter(TrademarkRecord.requested_by == username).delete()
+
+
+def clear_all_data() -> None:
+    with SessionLocal.begin() as session:
+        session.query(QueueItem).update({QueueItem.status: "Pending"})
+        session.query(TrademarkRecord).delete()
+
+
+def _migrate_file_data_once() -> None:
+    """Legacy migration — not used for user-scoped data."""
+    pass

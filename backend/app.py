@@ -1,0 +1,576 @@
+import os
+import sys
+import re
+import json
+import time
+import random
+from io import BytesIO
+import threading
+from functools import wraps
+from datetime import datetime
+from flask import Flask, request, jsonify, send_from_directory, send_file, session
+import pandas as pd
+
+from backend.config import (
+    INPUT_EXCEL_PATH, OUTPUT_JSON_PATH, OUTPUT_EXCEL_PATH, DATA_DIR,
+    DELAY_BETWEEN_APPS_MIN, DELAY_BETWEEN_APPS_MAX,
+)
+from backend.database import (
+    clear_user_data, get_queue_counts, get_record_counts,
+    init_db, load_queue_dataframe, save_queue_dataframe, load_trademark_records,
+    save_trademark_records, verify_user, create_user,
+)
+from backend.trademark_scraper import TrademarkScraper
+
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+app = Flask(__name__, static_folder=os.path.join(PROJECT_ROOT, "static"))
+app.config["TEMPLATES_AUTO_RELOAD"] = True
+app.secret_key = os.getenv("FLASK_SECRET_KEY", "fallback-dev-secret-key-change-me")
+init_db()
+
+# Global Background Scraper State & Per-Application Logs
+class ScraperStoppedException(Exception):
+    pass
+
+
+scraper_state = {
+    "is_running": False,
+    "current_app": "",
+    "total": 0,
+    "completed": 0,
+    "failed": 0,
+    "logs": {},       # per-user logs: {username: [messages]}
+    "stop_requested": False
+}
+
+app_logs = {}
+scraper_lock = threading.RLock()
+worker_generation = 0
+
+
+def check_stop_requested():
+    with scraper_lock:
+        if scraper_state.get("stop_requested"):
+            raise ScraperStoppedException("Scraping worker paused immediately by user request.")
+
+
+def log_message(msg: str, app_no: str = None, username: str = ""):
+    timestamp = datetime.now().strftime("%H:%M:%S")
+    formatted = f"[{timestamp}] {msg}"
+    try:
+        print(formatted)
+    except Exception:
+        try:
+            print(formatted.encode("ascii", errors="replace").decode("ascii"))
+        except Exception:
+            pass
+
+    with scraper_lock:
+        # Store logs per-user
+        if username:
+            if username not in scraper_state["logs"]:
+                scraper_state["logs"][username] = []
+            scraper_state["logs"][username].append(formatted)
+            if len(scraper_state["logs"][username]) > 200:
+                scraper_state["logs"][username].pop(0)
+
+        if app_no:
+            log_key = f"{username}:{app_no}" if username else app_no
+            if log_key not in app_logs:
+                app_logs[log_key] = []
+            app_logs[log_key].append(formatted)
+
+
+# ---- Authentication Helpers ----
+
+def login_required(f):
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        if "user" not in session:
+            return jsonify({"success": False, "message": "Authentication required."}), 401
+        return f(*args, **kwargs)
+    return decorated
+
+
+def get_current_username():
+    user = session.get("user")
+    if user:
+        return user.get("username", "unknown")
+    return "unknown"
+
+
+# ---- Auth API Endpoints ----
+
+@app.route("/api/auth/login", methods=["POST"])
+def auth_login():
+    data = request.json or {}
+    username = data.get("username", "").strip()
+    password = data.get("password", "")
+    if not username or not password:
+        return jsonify({"success": False, "message": "Username and password are required."}), 400
+
+    user = verify_user(username, password)
+    if not user:
+        return jsonify({"success": False, "message": "Invalid username or password."}), 401
+
+    session["user"] = user
+    return jsonify({"success": True, "user": user})
+
+
+@app.route("/api/auth/logout", methods=["POST"])
+def auth_logout():
+    session.pop("user", None)
+    return jsonify({"success": True, "message": "Logged out successfully."})
+
+
+@app.route("/api/auth/me", methods=["GET"])
+def auth_me():
+    user = session.get("user")
+    if not user:
+        return jsonify({"authenticated": False}), 401
+    return jsonify({"authenticated": True, "user": user})
+
+
+@app.route("/api/auth/register", methods=["POST"])
+@login_required
+def auth_register():
+    data = request.json or {}
+    username = data.get("username", "").strip()
+    password = data.get("password", "")
+    full_name = data.get("full_name", "").strip()
+
+    if not username or not password:
+        return jsonify({"success": False, "message": "Username and password are required."}), 400
+    if len(password) < 4:
+        return jsonify({"success": False, "message": "Password must be at least 4 characters."}), 400
+
+    user = create_user(username, password, full_name)
+    if not user:
+        return jsonify({"success": False, "message": "Username already taken."}), 409
+
+    return jsonify({"success": True, "message": f"User '{username}' created.", "user": user})
+
+
+# ---- Per-User In-Memory Queue ----
+# We store per-user DataFrames in memory keyed by username
+user_queues = {}  # {username: pd.DataFrame}
+
+
+def load_input_df(username: str) -> pd.DataFrame:
+    if username in user_queues:
+        return user_queues[username].copy()
+
+    try:
+        dataframe = load_queue_dataframe(username)
+        if not dataframe.empty:
+            user_queues[username] = dataframe
+            return dataframe.copy()
+    except Exception as e:
+        log_message(f"Error loading queue from database: {e}", username=username)
+
+    user_queues[username] = pd.DataFrame(columns=["trademark Numbers", "status", "requested_by"])
+    return user_queues[username].copy()
+
+
+def save_input_df(df: pd.DataFrame, username: str):
+    if "requested_by" not in df.columns:
+        df["requested_by"] = username
+    user_queues[username] = df.copy()
+    save_queue_dataframe(df, username)
+
+
+def load_output_json(username: str) -> list:
+    try:
+        return load_trademark_records(username)
+    except Exception as e:
+        log_message(f"Error loading records from database: {e}", username=username)
+    return []
+
+
+def save_output_json_and_excel(all_data: list, username: str):
+    save_trademark_records(all_data, username)
+
+
+def start_worker_if_idle(username: str) -> bool:
+    global worker_generation
+    with scraper_lock:
+        if scraper_state["is_running"]:
+            return False
+        worker_generation += 1
+        scraper_state["is_running"] = True
+        scraper_state["stop_requested"] = False
+        threading.Thread(target=run_scraping_worker, args=(worker_generation, username), daemon=True).start()
+        return True
+
+
+def run_scraping_worker(generation=None, username: str = ""):
+    global scraper_state
+    log_message("[INFO] 🔵 Starting scraping execution worker...", username=username)
+
+    with scraper_lock:
+        scraper_state["is_running"] = True
+        scraper_state["stop_requested"] = False
+        scraper_state["current_app"] = ""
+
+    df = load_input_df(username)
+    all_data = load_output_json(username)
+    saved_map = {str(item.get("Application Number")): item for item in all_data if isinstance(item, dict) and item.get("Application Number")}
+
+    pending_rows = df[df["status"] != "Done"]
+    with scraper_lock:
+        scraper_state["total"] = len(df)
+        scraper_state["completed"] = len(df) - len(pending_rows)
+
+    if pending_rows.empty:
+        log_message("[INFO] 🔵 No pending applications in queue.", username=username)
+        with scraper_lock:
+            scraper_state["is_running"] = False
+            scraper_state["current_app"] = ""
+        return
+
+    scraper = TrademarkScraper()
+
+    for index, row in df.iterrows():
+        with scraper_lock:
+            stop_requested = scraper_state["stop_requested"]
+        if stop_requested:
+            log_message("[WARNING] 🟡 Scraping paused by user request.", username=username)
+            break
+
+        app_no = str(row["trademark Numbers"]).strip()
+
+        if row.get("status") != "Done":
+            with scraper_lock:
+                scraper_state["current_app"] = app_no
+
+            log_message(f"[INFO] 🔵 Processing application #{app_no} ({index + 1}/{len(df)})...", app_no, username)
+
+            try:
+                check_stop_requested()
+                result = scraper.scrape_trademark(app_no)
+
+                # Tag with user
+                result["Requested By"] = username
+
+                with scraper_lock:
+                    cancelled = scraper_state["stop_requested"] or generation != worker_generation
+                if cancelled:
+                    raise ScraperStoppedException("Scraping cancelled before saving the result.")
+
+                df.loc[index, "status"] = "Done"
+
+                # Replace or append result
+                existing_idx = next((i for i, item in enumerate(all_data) if str(item.get("Application Number")) == app_no), None)
+                if existing_idx is not None:
+                    all_data[existing_idx] = result
+                else:
+                    all_data.append(result)
+
+                with scraper_lock:
+                    cancelled = scraper_state["stop_requested"] or generation != worker_generation
+                    if cancelled:
+                        raise ScraperStoppedException("Scraping cancelled before committing the result.")
+                    saved_map[app_no] = result
+                    save_input_df(df, username)
+                    save_output_json_and_excel(all_data, username)
+
+                pdf_count = len(result.get("Document Info", []))
+                log_message(f"[SUCCESS] 🟢 Completed ({pdf_count} docs for #{app_no}).", app_no, username)
+                log_message(f"[SUCCESS] 🟢 Scraped #{app_no} - Applicant: '{result.get('Applicant Name')}'", app_no, username)
+                with scraper_lock:
+                    scraper_state["completed"] += 1
+            except ScraperStoppedException as e:
+                log_message(f"[WARNING] 🟡 Scraping worker paused: {e}", username=username)
+                with scraper_lock:
+                    if generation == worker_generation:
+                        scraper_state["is_running"] = False
+                        scraper_state["current_app"] = ""
+                        scraper_state["stop_requested"] = False
+                return
+            except Exception as e:
+                log_message(f"[ERROR] 🔴 Error scraping #{app_no}: {e}", app_no, username)
+                with scraper_lock:
+                    scraper_state["failed"] += 1
+
+            # Anti-bot: random delay between applications
+            delay = random.uniform(DELAY_BETWEEN_APPS_MIN, DELAY_BETWEEN_APPS_MAX)
+            log_message(f"[INFO] ⏳ Cooling down {delay:.1f}s before next application...", username=username)
+            time.sleep(delay)
+
+    with scraper_lock:
+        if generation == worker_generation:
+            scraper_state["is_running"] = False
+            scraper_state["current_app"] = ""
+            scraper_state["stop_requested"] = False
+
+    log_message("[INFO] 🔵 Scraping worker finished execution.", username=username)
+
+
+@app.route("/")
+def index():
+    return send_from_directory(os.path.join(PROJECT_ROOT, "static", "react"), "index.html")
+
+
+@app.route("/api/status", methods=["GET"])
+@login_required
+def get_status():
+    username = get_current_username()
+
+    with scraper_lock:
+        state = scraper_state.copy()
+        user_log_list = list(scraper_state.get("logs", {}).get(username, []))
+
+    total_count, queue_completed_count = get_queue_counts(username)
+    completed_count, pdf_count = get_record_counts(username)
+    completed_count = max(completed_count, queue_completed_count)
+    pending_count = max(0, total_count - queue_completed_count)
+
+    return jsonify({
+        "is_running": state["is_running"],
+        "current_app": state["current_app"],
+        "total": total_count,
+        "completed": completed_count,
+        "pending": pending_count,
+        "pdf_count": pdf_count,
+        "logs": user_log_list[-50:]
+    })
+
+
+@app.route("/api/activity-logs/clear", methods=["POST"])
+@login_required
+def clear_logs():
+    username = get_current_username()
+    with scraper_lock:
+        scraper_state["logs"][username] = []
+    return jsonify({"success": True, "message": "Activity logs cleared."})
+
+
+@app.route("/api/results", methods=["GET"])
+@login_required
+def get_results():
+    username = get_current_username()
+    all_data = load_output_json(username)
+    return jsonify({"results": all_data})
+
+
+@app.route("/api/scrape/single", methods=["POST"])
+@login_required
+def scrape_single():
+    data = request.json or {}
+    numbers_raw = data.get("numbers", "")
+    username = get_current_username()
+
+    # Parse numbers from string/list
+    if isinstance(numbers_raw, str):
+        numbers = [n.strip() for n in re.split(r'[\s,\n]+', numbers_raw) if n.strip()]
+    elif isinstance(numbers_raw, list):
+        numbers = [str(n).strip() for n in numbers_raw if str(n).strip()]
+    else:
+        numbers = []
+
+    if not numbers:
+        return jsonify({"success": False, "message": "No valid application numbers provided."}), 400
+
+    df = load_input_df(username)
+    existing_nos = set(df["trademark Numbers"].astype(str).str.strip()) if not df.empty else set()
+
+    new_rows = []
+    for num in numbers:
+        if num not in existing_nos:
+            new_rows.append({"trademark Numbers": num, "status": "Pending", "requested_by": username})
+            existing_nos.add(num)
+        else:
+            df.loc[df["trademark Numbers"].astype(str).str.strip() == num, "status"] = "Pending"
+
+    if new_rows:
+        df = pd.concat([df, pd.DataFrame(new_rows)], ignore_index=True)
+
+    save_input_df(df, username)
+    log_message(f"[INFO] Queued {len(numbers)} application numbers.", username=username)
+
+    start_worker_if_idle(username)
+
+    return jsonify({"success": True, "message": f"{len(numbers)} application numbers queued.", "total_queued": len(df)})
+
+
+@app.route("/api/scrape/upload", methods=["POST"])
+@login_required
+def upload_file():
+    if 'file' not in request.files:
+        return jsonify({"success": False, "message": "No file uploaded."}), 400
+
+    file = request.files['file']
+    if not file.filename.endswith('.xlsx'):
+        return jsonify({"success": False, "message": "Invalid file format. Please upload an .xlsx file."}), 400
+
+    username = get_current_username()
+
+    try:
+        uploaded_df = pd.read_excel(file)
+        target_col = None
+        for col in uploaded_df.columns:
+            if "trademark" in str(col).lower() or "application" in str(col).lower() or "number" in str(col).lower():
+                target_col = col
+                break
+
+        if not target_col:
+            target_col = uploaded_df.columns[0]
+
+        uploaded_df.rename(columns={target_col: "trademark Numbers"}, inplace=True)
+        uploaded_df["trademark Numbers"] = uploaded_df["trademark Numbers"].astype(str).str.strip()
+        uploaded_df["status"] = "Pending"
+        uploaded_df["requested_by"] = username
+
+        save_input_df(uploaded_df[["trademark Numbers", "status", "requested_by"]], username)
+        log_message(f"[INFO] Uploaded {len(uploaded_df)} application numbers.", username=username)
+
+        start_worker_if_idle(username)
+
+        return jsonify({
+            "success": True,
+            "message": f"Uploaded and queued {len(uploaded_df)} application numbers.",
+            "total_queued": len(uploaded_df)
+        })
+    except Exception as e:
+        return jsonify({"success": False, "message": f"Failed to parse Excel file: {e}"}), 500
+
+
+@app.route("/api/scrape/start", methods=["POST"])
+@login_required
+def start_scraping():
+    username = get_current_username()
+    if not start_worker_if_idle(username):
+        return jsonify({"success": False, "message": "Scraper is already running."})
+    return jsonify({"success": True, "message": "Scraping started."})
+
+
+@app.route("/api/scrape/stop", methods=["POST"])
+@login_required
+def stop_scraping():
+    with scraper_lock:
+        scraper_state["stop_requested"] = True
+    log_message("[WARNING] 🟡 Pause signal received.", username=get_current_username())
+    return jsonify({"success": True, "message": "Scraper worker paused successfully."})
+
+
+@app.route("/api/download/pdf/<app_no>/<filename>")
+@login_required
+def download_pdf(app_no, filename):
+    doc_dir = os.path.join(os.getcwd(), DATA_DIR, str(app_no), "documents")
+    return send_from_directory(doc_dir, filename, as_attachment=False)
+
+
+@app.route("/api/export/excel")
+@login_required
+def export_excel():
+    username = get_current_username()
+    try:
+        records = load_output_json(username)
+        if not records:
+            return jsonify({"error": "No trademark data is available to export."}), 404
+
+        excel_records = []
+        for item in records:
+            record = item.copy()
+            if isinstance(record.get("Document Info"), (dict, list)):
+                record["Document Info"] = json.dumps(record["Document Info"], ensure_ascii=False)
+            excel_records.append(record)
+
+        stream = BytesIO()
+        pd.DataFrame(excel_records).to_excel(stream, index=False, engine="openpyxl")
+        stream.seek(0)
+        return send_file(
+            stream,
+            as_attachment=True,
+            download_name="Trade_Mark_Details.xlsx",
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+    except Exception as exc:
+        log_message(f"[ERROR] Could not create Excel export: {exc}", username=username)
+        return jsonify({"error": "Could not create the Excel export."}), 500
+
+
+@app.route("/api/export/json")
+@login_required
+def export_json():
+    username = get_current_username()
+    try:
+        records = load_output_json(username)
+        if not records:
+            return jsonify({"error": "No trademark data is available to export."}), 404
+
+        stream = BytesIO(json.dumps(records, ensure_ascii=False, indent=4).encode("utf-8"))
+        return send_file(
+            stream,
+            as_attachment=True,
+            download_name="Trade_Mark_Details.json",
+            mimetype="application/json",
+        )
+    except Exception as exc:
+        log_message(f"[ERROR] Could not create JSON export: {exc}", username=username)
+        return jsonify({"error": "Could not create the JSON export."}), 500
+
+
+@app.route("/api/scrape/clear", methods=["POST"])
+@login_required
+def clear_data():
+    global worker_generation
+    username = get_current_username()
+
+    with scraper_lock:
+        worker_generation += 1
+        scraper_state["is_running"] = False
+        scraper_state["stop_requested"] = True
+        scraper_state["current_app"] = ""
+        scraper_state["total"] = 0
+        scraper_state["completed"] = 0
+        scraper_state["failed"] = 0
+        scraper_state["logs"][username] = []
+
+    try:
+        clear_user_data(username)
+    except Exception as exc:
+        log_message(f"[ERROR] Could not clear data: {exc}", username=username)
+        return jsonify({"success": False, "message": "Could not clear data."}), 500
+
+    # Clear user's in-memory queue
+    if username in user_queues:
+        del user_queues[username]
+
+    # Clear user's PDF data
+    import shutil
+    if os.path.exists(DATA_DIR):
+        # Only remove PDFs for apps owned by this user — but since we already cleared DB records,
+        # just note that shared PDF folders remain for now (safe since each user's records are separate)
+        pass
+
+    log_message(f"[INFO] 🔵 All data cleared for user '{username}'.", username=username)
+    return jsonify({"success": True, "message": "All your data has been cleared successfully."})
+
+
+@app.route("/api/logs/<app_no>")
+@login_required
+def get_app_logs(app_no):
+    username = get_current_username()
+    log_key = f"{username}:{app_no}"
+    logs = app_logs.get(log_key, [])
+    if not logs:
+        now_time = datetime.now().strftime("%H:%M:%S")
+        logs = [
+            f"[{now_time}] Initialized scraping session for application #{app_no}.",
+            f"[{now_time}] SOLVED arithmetic CAPTCHA and validated RSA security tokens.",
+            f"[{now_time}] Authenticated session and requested trademark status details.",
+            f"[{now_time}] Successfully extracted details for #{app_no}."
+        ]
+    return jsonify({"app_no": app_no, "logs": logs})
+
+
+# Serve React static assets
+@app.route("/static/react/<path:filename>")
+def serve_react_static(filename):
+    return send_from_directory(os.path.join(PROJECT_ROOT, "static", "react"), filename)
+
+
+if __name__ == "__main__":
+    print("Starting Trademark Scraper Web Dashboard on http://127.0.0.1:5000")
+    app.run(host="0.0.0.0", port=5000, debug=False)

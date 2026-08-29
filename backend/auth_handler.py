@@ -1,0 +1,229 @@
+import os
+import re
+import time
+import json
+import requests
+from imap_tools import MailBox, AND
+from backend.config import BASE_URL, EMAIL, APP_PASSWORD, MOBILE, COOKIES_FILE, COOKIE_EXPIRE_SECONDS, IMAP_TIMEOUT_SECONDS
+from backend.captcha_solver import solve_math_captcha
+
+
+def log_message(msg: str):
+    try:
+        print(msg)
+    except Exception:
+        pass
+    try:
+        from backend.app import log_message as _log_msg
+        _log_msg(msg)
+    except Exception:
+        pass
+
+
+def get_otp_from_gmail(timeout=IMAP_TIMEOUT_SECONDS, min_time=None) -> str:
+    """
+    Fetches fresh OTP from Gmail inbox via IMAP protocol.
+    Filters out stale emails received prior to min_time timestamp.
+    """
+    if min_time is None:
+        min_time = time.time()
+
+    start_time = time.time()
+    clean_password = APP_PASSWORD.replace(" ", "") if APP_PASSWORD else ""
+
+    if not EMAIL or not clean_password:
+        return ""
+
+    log_message("[INFO] 🔵 Auto-fetching fresh OTP from Gmail inbox...")
+
+    while time.time() - start_time < timeout:
+        elapsed = int(time.time() - start_time)
+        try:
+            with MailBox("imap.gmail.com").login(EMAIL, clean_password, "INBOX") as mailbox:
+                messages = mailbox.fetch(
+                    AND(to=EMAIL),
+                    reverse=True,
+                    limit=5
+                )
+
+                for msg in messages:
+                    if msg.date:
+                        try:
+                            if msg.date.timestamp() < (min_time - 15):
+                                continue
+                        except Exception:
+                            pass
+
+                    body = msg.text or msg.html or ""
+                    full_text = f"{msg.subject} {body}"
+                    otp_match = re.search(r"\b\d{4,8}\b", full_text)
+
+                    if otp_match:
+                        otp_code = otp_match.group()
+                        log_message(f"[SUCCESS] 🟢 Fresh OTP Auto-Fetched from Gmail: {otp_code}")
+                        return otp_code
+        except Exception as e:
+            log_message(f"[WARNING] 🟡 Gmail IMAP Error: {e}")
+            break
+
+        log_message(f"[INFO] 🔵 Waiting for fresh OTP in Gmail inbox... ({elapsed}s/{timeout}s)")
+        time.sleep(3)
+
+    return ""
+
+
+def login(session: requests.Session) -> dict:
+    """
+    Performs pure REST API authentication with IP India OTP portal.
+    Exchanges credentials/CAPTCHA for TabToken and session cookies.
+    """
+    headers = {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+    }
+
+    try:
+        log_message("[INFO] 🔵 [Step 1/5] Initializing HTTP Session & Cookies...")
+        session.get(BASE_URL, headers=headers, timeout=10)
+
+        log_message("[INFO] 🔵 [Step 2/5] Fetching Arithmetic CAPTCHA...")
+        r_cap = session.get(f"{BASE_URL}/Otp/GetCaptcha", headers=headers, timeout=10)
+        captcha_q = r_cap.json()["question"]
+        captcha_ans = solve_math_captcha(captcha_q)
+        log_message(f"[INFO] 🔵 CAPTCHA Question: '{captcha_q}' -> Solved Answer: {captcha_ans}")
+
+        has_mobile = bool(MOBILE and len(str(MOBILE).strip()) == 10)
+        has_email = bool(EMAIL and "@" in str(EMAIL))
+
+        identifier_email = EMAIL if has_email else None
+        identifier_mobile = str(MOBILE).strip() if (has_mobile and not has_email) else None
+        target_desc = f"Mobile ({identifier_mobile})" if identifier_mobile else f"Email ({identifier_email})"
+
+        log_message(f"[INFO] 🔵 [Step 3/5] Requesting OTP from IP India API for {target_desc}...")
+        send_otp_time = time.time()
+        payload_send = {
+            "Email": identifier_email,
+            "Mobile": identifier_mobile,
+            "CaptchaAnswer": int(captcha_ans)
+        }
+
+        r_send = session.post(
+            f"{BASE_URL}/Otp/SendOtp",
+            json=payload_send,
+            headers={'Content-Type': 'application/json', 'User-Agent': headers['User-Agent']},
+            timeout=10
+        )
+        res_send = r_send.json()
+
+        if not res_send.get("success"):
+            log_message(f"[WARNING] 🟡 Send OTP Response: {res_send.get('message')}")
+            if res_send.get("waitTime") is not None:
+                sleep_sec = max(res_send["waitTime"], 3)
+                log_message(f"[INFO] 🔵 IP India portal rate limit active. Waiting {sleep_sec}s...")
+                time.sleep(sleep_sec)
+                return login(session)
+            return {}
+
+        log_message(f"[SUCCESS] 🟢 OTP sent successfully to {target_desc}.")
+
+        log_message("[INFO] 🔵 [Step 4/5] Retrieving OTP...")
+        otp = get_otp_from_gmail(timeout=25, min_time=send_otp_time) if identifier_email else ""
+
+        # FALLBACK: If Email IMAP times out and Mobile number is present, request Mobile SMS OTP
+        if not otp and identifier_email and has_mobile:
+            mobile_num = str(MOBILE).strip()
+            log_message(f"[INFO] 🔵 Email OTP timeout. Triggering Mobile SMS Fallback to ({mobile_num})...")
+            
+            r_cap_fb = session.get(f"{BASE_URL}/Otp/GetCaptcha", headers=headers, timeout=10)
+            ans_fb = solve_math_captcha(r_cap_fb.json()["question"])
+            
+            r_send_fb = session.post(
+                f"{BASE_URL}/Otp/SendOtp",
+                json={"Email": None, "Mobile": mobile_num, "CaptchaAnswer": int(ans_fb)},
+                headers={'Content-Type': 'application/json', 'User-Agent': headers['User-Agent']},
+                timeout=10
+            )
+            if r_send_fb.json().get("success"):
+                identifier_email = None
+                identifier_mobile = mobile_num
+                target_desc = f"Mobile SMS ({mobile_num})"
+                log_message(f"[SUCCESS] 🟢 Fallback OTP sent to Mobile SMS ({mobile_num}).")
+
+        if not otp:
+            log_message(f"[ERROR] 🔴 OTP not received for {target_desc}.")
+            return {}
+
+        log_message(f"[INFO] 🔵 [Step 5/5] Verifying OTP Code: '{otp}'...")
+        payload_verify = {
+            "Email": identifier_email,
+            "Mobile": identifier_mobile,
+            "OtpCode": otp
+        }
+        r_verify = session.post(
+            f"{BASE_URL}/Otp/VerifyOtp",
+            json=payload_verify,
+            headers={'Content-Type': 'application/json', 'User-Agent': headers['User-Agent']},
+            timeout=10
+        )
+        res_verify = r_verify.json()
+
+        if not res_verify.get("success"):
+            log_message(f"[ERROR] 🔴 OTP Verification Failed: {res_verify.get('message')}")
+            return {}
+
+        tab_token = res_verify.get("tabToken", "")
+        log_message("[SUCCESS] 🟢 Verification Successful! Tab Token received from IP India.")
+
+        session.get(f"{BASE_URL}/TradeMarkApplication/ViewRegistered", headers=headers, timeout=10)
+
+        cookies_dict = session.cookies.get_dict()
+        if tab_token:
+            cookies_dict["TabToken"] = tab_token
+
+        cookies_data = {
+            "cookies": cookies_dict,
+            "created_at": time.time()
+        }
+
+        with open(COOKIES_FILE, "w", encoding='utf-8') as fp:
+            json.dump(cookies_data, fp, ensure_ascii=False, indent=4)
+
+        log_message("[SUCCESS] 🟢 Fresh session cookies extracted and saved!")
+        return cookies_dict
+
+    except Exception as e:
+        log_message(f"[ERROR] 🔴 Exception during pure REST login: {e}")
+        return {}
+
+
+def load_or_refresh_cookies(session: requests.Session, global_headers: dict) -> dict:
+    """
+    Loads active session cookies from cookies.json or triggers login() if expired.
+    Updates session cookie jar and global headers with TabToken.
+    """
+    try:
+        if os.path.exists(COOKIES_FILE):
+            with open(COOKIES_FILE, "r", encoding="utf-8") as fp:
+                data_dic = json.load(fp)
+
+            cookies_created_at = data_dic.get("created_at", 0)
+            old_cookies = data_dic.get("cookies") or {}
+            is_expired = (time.time() - cookies_created_at) > COOKIE_EXPIRE_SECONDS
+
+            if not is_expired and old_cookies:
+                session.cookies.update(old_cookies)
+                global_headers['Tab-Token'] = old_cookies.get('TabToken', '')
+                return old_cookies
+
+        log_message("[INFO] 🔵 Session cookies expired or missing. Initializing fresh authentication...")
+        new_cookies = login(session)
+        if not new_cookies:
+            raise ValueError("login() failed to return valid session cookies.")
+
+        session.cookies.clear()
+        session.cookies.update(new_cookies)
+        global_headers['Tab-Token'] = new_cookies.get('TabToken', '')
+        return new_cookies
+
+    except Exception as e:
+        log_message(f"[ERROR] 🔴 Session cookie management error: {e}")
+        raise e

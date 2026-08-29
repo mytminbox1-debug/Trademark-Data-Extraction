@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>IP India Trademark Intelligence</title>
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700&display=swap" rel="stylesheet">
+    <!-- FontAwesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Custom React IP India SaaS Stylesheet -->
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+    <div class="app-container">
+        
+        <!-- HEADER NAVBAR -->
+        <header class="navbar-header">
+            <div class="brand">
+                <div class="brand-logo">
+                    <i class="fa-solid fa-building-columns"></i>
+                </div>
+                <div class="brand-info">
+                    <div class="brand-title-row">
+                        <h1>IP India Trademark Intelligence</h1>
+                        <span class="version-tag">v2.5 Enterprise</span>
+                    </div>
+                    <p>Automated Trademark Data & Document Extraction Platform</p>
+                </div>
+            </div>
+
+            <div class="header-right">
+                <div id="statusBadge" class="badge status-idle">
+                    <span class="status-dot"></span>
+                    <span class="status-label">System Idle</span>
+                </div>
+                <div class="export-group">
+                    <button class="btn btn-warning" onclick="clearAllData()" title="Clear all input/output records and PDF files">
+                        <i class="fa-solid fa-trash-can"></i> Clear All Data
+                    </button>
+                    <a href="#" class="btn btn-navy" id="btnExportExcel" title="Export Extracted Data to Excel" onclick="validateAndExport(event, 'excel'); return false;">
+                        <i class="fa-solid fa-file-excel"></i> Export Excel
+                    </a>
+                    <a href="#" class="btn btn-outline-navy" id="btnExportJson" title="Export Extracted Data to JSON" onclick="validateAndExport(event, 'json'); return false;">
+                        <i class="fa-solid fa-code"></i> Export JSON
+                    </a>
+                </div>
+            </div>
+        </header>
+
+        <!-- KPI METRICS GRID -->
+        <section class="kpi-grid">
+            <div class="kpi-card accent-blue">
+                <div class="kpi-icon icon-blue">
+                    <i class="fa-solid fa-list-check"></i>
+                </div>
+                <div class="kpi-details">
+                    <span class="kpi-label">Total Applications</span>
+                    <h2 class="kpi-value" id="kpiTotal">0</h2>
+                </div>
+            </div>
+
+            <div class="kpi-card accent-green">
+                <div class="kpi-icon icon-green">
+                    <i class="fa-solid fa-circle-check"></i>
+                </div>
+                <div class="kpi-details">
+                    <span class="kpi-label">Extracted Records</span>
+                    <h2 class="kpi-value" id="kpiCompleted">0</h2>
+                </div>
+            </div>
+
+            <div class="kpi-card accent-amber">
+                <div class="kpi-icon icon-amber">
+                    <i class="fa-solid fa-clock-rotate-left"></i>
+                </div>
+                <div class="kpi-details">
+                    <span class="kpi-label">Pending Queue</span>
+                    <h2 class="kpi-value" id="kpiPending">0</h2>
+                </div>
+            </div>
+
+            <div class="kpi-card accent-red">
+                <div class="kpi-icon icon-red">
+                    <i class="fa-solid fa-file-pdf"></i>
+                </div>
+                <div class="kpi-details">
+                    <span class="kpi-label">Downloaded PDFs</span>
+                    <h2 class="kpi-value" id="kpiPdfCount">0</h2>
+                </div>
+            </div>
+        </section>
+
+        <!-- MAIN DASHBOARD CONTENT GRID (LEFT SIDEBAR WORKFLOW + RIGHT CONTENT) -->
+        <div class="dashboard-grid">
+            
+            <!-- LEFT SIDEBAR: LIVE WORKFLOW MONITOR & LOGS -->
+            <aside class="left-sidebar">
+                
+
+
+                <!-- INPUT CONTROLS -->
+                <section class="card panel-card input-control-card">
+                    <div class="control-header">
+                        <div class="toggle-pill-wrapper">
+                            <button class="toggle-pill-btn active" id="toggleSingleBtn" onclick="switchInputMode('single')">
+                                <i class="fa-solid fa-keyboard"></i>
+                                <span>Manual Input</span>
+                            </button>
+                            <button class="toggle-pill-btn" id="toggleUploadBtn" onclick="switchInputMode('upload')">
+                                <i class="fa-solid fa-file-excel"></i>
+                                <span>Excel Upload</span>
+                            </button>
+                        </div>
+                        <div class="action-buttons-group">
+                            <button class="btn btn-danger" id="btnStop" onclick="stopScraping()" disabled>
+                                <i class="fa-solid fa-pause"></i> Pause Worker
+                            </button>
+                        </div>
+                    </div>
+                    <div class="control-body">
+                        <div id="paneSingle" class="input-pane active">
+                            <div class="input-inline-group">
+                                <div class="input-with-icon">
+                                    <i class="fa-solid fa-list-ol input-icon"></i>
+                                    <input type="text" id="inputAppNumbers" class="form-input-pill" placeholder="Application Numbers">
+                                </div>
+                                <button class="btn btn-success" id="btnStart" onclick="submitSingleNumbers()">
+                                    <i class="fa-solid fa-play"></i> Start Scraper
+                                </button>
+                            </div>
+                        </div>
+                        <div id="paneUpload" class="input-pane hidden">
+                            <div class="upload-input-row">
+                                <div class="upload-dropzone-strip" onclick="document.getElementById('excelFileInput').click()">
+                                    <div class="upload-icon-circle">
+                                        <i class="fa-solid fa-cloud-arrow-up"></i>
+                                    </div>
+                                    <div class="upload-text-group">
+                                        <strong>Upload Excel (.xlsx)</strong>
+                                        <p>Use the "trademark Numbers" column</p>
+                                    </div>
+                                    <input type="file" id="excelFileInput" accept=".xlsx" style="display: none;" onchange="handleFileUpload(event)">
+                                </div>
+                                <button class="btn btn-success" id="btnUploadStart" onclick="startScraping()">
+                                    <i class="fa-solid fa-play"></i> Start Scraper
+                                </button>
+                            </div>
+                            <span class="upload-queue-count" id="uploadQueueCount">No Excel queue loaded</span>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- LIVE TERMINAL LOGS -->
+                <div class="card sidebar-card console-card-sidebar">
+                    <div class="sidebar-header">
+                        <h3><i class="fa-solid fa-terminal"></i> Activity Terminal</h3>
+                        <button class="icon-btn-expand" onclick="openFullLogModal()" title="Open Fullscreen Terminal Viewer">
+                            <i class="fa-solid fa-expand"></i>
+                        </button>
+                    </div>
+                    <div class="console-box" id="consoleLogs">
+                        <div class="log-line">[00:00:00] Dashboard System Ready...</div>
+                    </div>
+                </div>
+
+            </aside>
+
+            <!-- RIGHT MAIN PANEL: DATA TABLE -->
+            <main class="main-content">
+
+                <!-- RESULTS TABLE SECTION -->
+                <section class="card table-card">
+                    <div class="table-header-toolbar">
+                        <div class="toolbar-title-group">
+                            <div class="table-icon-badge">
+                                <i class="fa-solid fa-table-list"></i>
+                            </div>
+                            <div>
+                                <h3>Extracted Trademark Records</h3>
+                                <span class="counter-text" id="recordCounter">Showing 0 records</span>
+                            </div>
+                        </div>
+
+                        <div class="toolbar-search-group">
+                            <div class="search-box">
+                                <i class="fa-solid fa-magnifying-glass search-icon"></i>
+                                <input type="text" id="tableSearch" class="search-input" placeholder="Filter by App #, Applicant, Status..." oninput="filterResultsTable()">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- DATA TABLE -->
+                    <div class="table-wrapper">
+                        <table class="enterprise-table" id="resultsTable">
+                            <thead>
+                                <tr>
+                                    <th style="width: 110px;">App No.</th>
+                                    <th>Applicant Name</th>
+                                    <th style="width: 140px;">Status</th>
+                                    <th style="width: 110px;">Filing Date</th>
+                                    <th style="width: 140px;">TM Applied For</th>
+                                    <th style="width: 90px;">Class</th>
+                                    <th style="width: 220px;">PDF Documents</th>
+                                    <th style="width: 70px; text-align: center;">Action</th>
+                                </tr>
+                            </thead>
+                            <tbody id="tableBody">
+                                <tr>
+                                    <td colspan="8" class="empty-state">
+                                        <i class="fa-solid fa-box-open"></i>
+                                        <p>No trademark data extracted yet. Enter application numbers above to start!</p>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+
+            </main>
+        </div>
+
+    </div>
+
+    <!-- POPUP MODAL FOR DETAILED VIEW -->
+    <div class="modal-overlay" id="detailModal">
+        <div class="enterprise-modal">
+            <div class="modal-header">
+                <div class="modal-title">
+                    <i class="fa-solid fa-building-columns"></i>
+                    <span id="modalAppNo">Application Details</span>
+                </div>
+                <button class="modal-close" onclick="closeModal()">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+            <div class="modal-body" id="modalBody">
+                <!-- Popup fields dynamically populated here -->
+            </div>
+        </div>
+    </div>
+
+    <!-- FULLSCREEN LOG TERMINAL MODAL -->
+    <div class="modal-overlay" id="fullLogModal">
+        <div class="enterprise-modal fullscreen-modal">
+            <div class="modal-header">
+                <div class="modal-title">
+                    <i class="fa-solid fa-terminal"></i>
+                    <span>Real-time Fullscreen Execution Activity Log Console</span>
+                </div>
+                <button class="modal-close" onclick="closeFullLogModal()">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+            <div class="modal-body" style="padding: 12px; background: #071224;">
+                <div class="console-box" id="fullConsoleLogs" style="height: 75vh;">
+                    <div class="log-line">[00:00:00] Full Execution Log Viewer Active...</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Script JavaScript -->
+    <script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+</body>
+</html>

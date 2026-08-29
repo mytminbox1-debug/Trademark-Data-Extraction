@@ -19,86 +19,119 @@ login site again when cookies can be expire and set them to session it collect o
 
 `How to Run`- python request_session.py
 
-
 It simulates the full browser workflow including:
 
-* Session & cookie handling
-* CAPTCHA solving (math-based)
-* RSA encryption
-* Secure form submission
-* Data scraping
-* Document (PDF) downloading
+- Session & cookie handling
+- CAPTCHA solving (math-based)
+- RSA encryption
+- Secure form submission
+- Data scraping
+- Document (PDF) downloading
 
 ---
 
-* Key Features
+- Key Features
 
-*  **Session Management**
+- **Session Management**
 
-  * Automatic cookie reuse & refresh
-  * Persistent session using `cookies.json`
+- Automatic cookie reuse & refresh
+- Persistent session using `cookies.json`
 
-*  **Automated CAPTCHA Solver**
+- **Automated CAPTCHA Solver**
 
-  * Handles arithmetic and positional questions
+- Handles arithmetic and positional questions
 
-*  **RSA Encryption Support**
+- **RSA Encryption Support**
 
-  * Encrypts CAPTCHA & application number before sending
+- Encrypts CAPTCHA & application number before sending
 
-* **Structured Data Extraction**
+- **Structured Data Extraction**
+  - Application Number
+  - Applicant Name
+  - Status
+  - Filing Date
+  - Document Metadata
 
-  * Application Number
-  * Applicant Name
-  * Status
-  * Filing Date
-  * Document Metadata
+- **Document Downloader**
 
-*  **Document Downloader**
+- Downloads PDF files for each application
+- Organized folder structure
 
-  * Downloads PDF files for each application
-  * Organized folder structure
+- **Data Storage**
 
-*  **Data Storage**
-
-  * JSON output
-  * Excel output (auto-updated)
+- JSON output
+- Excel output (auto-updated)
 
 ---
 
-## 📁 Project Structure
+## 📁 Modular Senior Developer Architecture (5+ Years Standard)
 
 ```
-project/
+Trademark-Data-Extraction/
 │
-├── main.py
-├── auth_token.py
-├── extract_cookies.py
-├── cookies.json
+├── main.py                  # Primary Scraper Execution Controller
+├── trademark_scraper.py     # Core Scraper Engine & Modal Popup Extractor
+├── auth_handler.py          # Session, Cookie & OTP Authentication Handler
+├── captcha_solver.py        # Arithmetic CAPTCHA Solver & RSA Crypto Engine
+├── config.py                # Centralized Config & Environment Settings
+├── request_session.py       # Entrypoint Wrapper (Backwards Compatible)
+├── .env                     # Credentials & Settings
+├── cookies.json             # Cached Session Cookies
 │
 ├── Output/
-│   ├── input.xlsx
-│   ├── output.json
+│   ├── Trade mark.xlsx      # Input Application Numbers (Status: Pending)
+│   ├── Trade mark.json      # Structured Extracted Output (JSON)
+│   └── Trade_Mark_Details.xlsx # Structured Extracted Output (Excel)
 │
-├── data/
-│   └── {application_number}/documents/
-│       ├── doc1.pdf
-│       ├── doc2.pdf
-│
-└── README.md
+├── data/                    # PDF Document Store ({app_no}/documents/*.pdf)
+└── README.md                # Technical Documentation
+```
+
+The current layout separates responsibilities into two application layers:
+
+```
+frontend/                    # React + Vite dashboard source
+backend/                     # Flask API, scraping, authentication and CLI modules
+app.py                       # Root compatibility launcher for the backend
+static/react/                # Generated React production bundle
+data/                        # Downloaded PDF documents
+Output/                      # Input and extracted data files
 ```
 
 ---
 
 ## ⚙️ Installation
 
-
-
 ### 1. Install Dependencies
 
 ```bash
 pip install requests pandas parsel pycryptodome openpyxl scrapy
 ```
+
+### React Dashboard
+
+The dashboard frontend is built with React and Vite. The Flask/Python backend remains unchanged.
+
+```bash
+cd frontend
+npm install
+npm run build
+cd ..
+python app.py
+```
+
+For the CLI extractor, run `python -m backend.request_session` from the project root.
+
+### PostgreSQL Storage
+
+Set `DATABASE_URL` in `.env`, then start the backend. On startup, the application creates `scrape_queue` and `trademark_records` tables and imports existing Excel/JSON data when the tables are empty. PostgreSQL is now the primary store; Excel and JSON are generated as export copies.
+
+```bash
+pip install -r requirements.txt
+python app.py
+```
+
+Open `http://127.0.0.1:5000`. The Vite build is written to `static/react/` and is served by Flask.
 
 ---
 
@@ -122,7 +155,6 @@ trademark Numbers
 | 9876543           |
 
 ---
-
 
 ## 🔄 Execution Flow
 
@@ -170,17 +202,19 @@ data/{application_number}/documents/
 
 ## Cookie Management
 
-* Cookies stored in:
+- Cookies stored in:
 
   ```
   cookies.json
   ```
-* Auto-refresh after:
+
+- Auto-refresh after:
 
   ```
   25 minutes
   ```
-* Uses:
+
+- Uses:
 
   ```python
   login()
@@ -192,22 +226,22 @@ data/{application_number}/documents/
 
 Supports:
 
-* Addition → `1 + 2`
-* Subtraction → `5 - 3`
-* Multiplication → `2 x 4`
-* Positional → first, second, third, last number
+- Addition → `1 + 2`
+- Subtraction → `5 - 3`
+- Multiplication → `2 x 4`
+- Positional → first, second, third, last number
 
 ---
 
-##  Error Handling
+## Error Handling
 
 Handles failures such as:
 
-* Expired cookies
-* CAPTCHA validation failure
-* Token missing
-* API failure
-* Document download errors
+- Expired cookies
+- CAPTCHA validation failure
+- Token missing
+- API failure
+- Document download errors
 
 Example logs:
 
@@ -245,7 +279,6 @@ Email: [mrchauhan783@gmail.com](mailto:mrchauhan783@gmail.com)
 
 Phone: +91 8849038588
 
-Linkdin: https://www.linkedin.com/in/niraj-chauhan-4b91142a8/ 
-
+Linkdin: https://www.linkedin.com/in/niraj-chauhan-4b91142a8/
 
 ---

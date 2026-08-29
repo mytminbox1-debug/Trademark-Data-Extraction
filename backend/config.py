@@ -1,0 +1,54 @@
+import os
+from dotenv import load_dotenv
+
+# Load environment variables from .env file
+load_dotenv()
+
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# Base URLs & Endpoints
+BASE_URL = "https://tmrsearch.ipindia.gov.in/estatus"
+DATABASE_URL = os.getenv("DATABASE_URL", "")
+
+# Credentials & User Settings
+EMAIL = os.getenv("EMAIL", "nirajchauhan5911@gmail.com")
+APP_PASSWORD = os.getenv("APP_PASSWORD", "")
+MOBILE = os.getenv("MOBILE", "")
+
+# File & Directory Paths
+OUTPUT_DIR = os.path.join(PROJECT_ROOT, "Output")
+DATA_DIR = os.path.join(PROJECT_ROOT, "data")
+COOKIES_FILE = os.path.join(PROJECT_ROOT, "cookies.json")
+
+INPUT_EXCEL_PATH = os.path.join(OUTPUT_DIR, os.getenv("output_excel_file_name", "Trade mark.xlsx"))
+OUTPUT_JSON_PATH = os.path.join(OUTPUT_DIR, os.getenv("output_json_file_name", "Trade mark.json"))
+OUTPUT_EXCEL_PATH = os.path.join(OUTPUT_DIR, "Trade_Mark_Details.xlsx")
+
+# Session & Cookie Expiry Settings (in seconds)
+COOKIE_EXPIRE_SECONDS = 25 * 60  # 25 minutes
+IMAP_TIMEOUT_SECONDS = 45        # Gmail IMAP wait timeout
+
+# Anti-Bot Delay Settings (in seconds)
+# Delay between scraping two different application numbers
+DELAY_BETWEEN_APPS_MIN = float(os.getenv("DELAY_BETWEEN_APPS_MIN", "4"))
+DELAY_BETWEEN_APPS_MAX = float(os.getenv("DELAY_BETWEEN_APPS_MAX", "9"))
+
+# Delay between individual steps within one scrape (captcha, form, modal, etc.)
+DELAY_BETWEEN_STEPS_MIN = float(os.getenv("DELAY_BETWEEN_STEPS_MIN", "1.5"))
+DELAY_BETWEEN_STEPS_MAX = float(os.getenv("DELAY_BETWEEN_STEPS_MAX", "4"))
+
+# Small jitter added to every HTTP request to mimic human browsing
+DELAY_REQUEST_JITTER_MIN = float(os.getenv("DELAY_REQUEST_JITTER_MIN", "0.3"))
+DELAY_REQUEST_JITTER_MAX = float(os.getenv("DELAY_REQUEST_JITTER_MAX", "1.2"))
+
+# Pool of realistic User-Agent strings to rotate per session
+USER_AGENT_POOL = [
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:126.0) Gecko/20100101 Firefox/126.0",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:125.0) Gecko/20100101 Firefox/125.0",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15",
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36 Edg/123.0.0.0",
+]

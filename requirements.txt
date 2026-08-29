@@ -1,0 +1,11 @@
+Flask
+pandas
+openpyxl
+requests
+parsel
+pycryptodome
+python-dotenv
+imap-tools
+SQLAlchemy
+psycopg[binary]
+bcrypt

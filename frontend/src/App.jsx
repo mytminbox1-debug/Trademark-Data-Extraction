@@ -1,0 +1,264 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+
+const emptyStatus = { is_running: false, current_app: '', total: 0, completed: 0, pending: 0, pdf_count: 0, logs: [] }
+
+function App() {
+  const [user, setUser] = useState(null)
+  const [authLoading, setAuthLoading] = useState(true)
+  const [loginError, setLoginError] = useState('')
+
+  // Check if user is already authenticated
+  useEffect(() => {
+    fetch('/api/auth/me', { cache: 'no-store' })
+      .then((r) => r.ok ? r.json() : null)
+      .then((data) => {
+        if (data?.authenticated) setUser(data.user)
+      })
+      .catch(() => {})
+      .finally(() => setAuthLoading(false))
+  }, [])
+
+  async function handleLogin(username, password) {
+    setLoginError('')
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      })
+      const data = await res.json()
+      if (data.success) {
+        setUser(data.user)
+      } else {
+        setLoginError(data.message || 'Login failed.')
+      }
+    } catch {
+      setLoginError('Network error. Please try again.')
+    }
+  }
+
+  async function handleLogout() {
+    await fetch('/api/auth/logout', { method: 'POST' })
+    setUser(null)
+  }
+
+  if (authLoading) {
+    return <div className="auth-loading"><div className="spinner" /><p>Loading...</p></div>
+  }
+
+  if (!user) {
+    return <LoginPage onLogin={handleLogin} error={loginError} />
+  }
+
+  return <Dashboard user={user} onLogout={handleLogout} />
+}
+
+// ---- Login Page ----
+
+function LoginPage({ onLogin, error }) {
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [showPw, setShowPw] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+
+  async function handleSubmit(e) {
+    e.preventDefault()
+    if (!username.trim() || !password) return
+    setSubmitting(true)
+    await onLogin(username.trim(), password)
+    setSubmitting(false)
+  }
+
+  return (
+    <div className="login-split">
+      {/* ---- Left Branding Panel ---- */}
+      <div className="login-left">
+        <div className="login-left-orbs">
+          <div className="orb orb-1" />
+          <div className="orb orb-2" />
+          <div className="orb orb-3" />
+        </div>
+        <div className="login-brand">
+          <div className="login-brand-icon">
+            <svg width="64" height="64" viewBox="0 0 64 64" fill="none">
+              <circle cx="32" cy="32" r="28" stroke="#7c9dff" strokeWidth="3" strokeDasharray="6 4" opacity=".35" />
+              <circle cx="32" cy="32" r="18" fill="url(#g1)" />
+              <circle cx="26" cy="28" r="4" fill="#fff" opacity=".45" />
+              <circle cx="44" cy="22" r="6" fill="#a78bfa" opacity=".7" />
+              <defs><radialGradient id="g1" cx="0" cy="0" r="1" gradientTransform="translate(28 26) scale(22)"><stop stopColor="#6c63ff" /><stop offset="1" stopColor="#312e81" /></radialGradient></defs>
+            </svg>
+          </div>
+          <h1 className="login-brand-title">IP India<br /><span>Trademark Intelligence</span></h1>
+          <p className="login-brand-desc">Automated trademark data extraction &amp; document management platform</p>
+        </div>
+        <p className="login-left-footer">© 2026 Trademark Data Extraction System</p>
+      </div>
+
+      {/* ---- Right Form Panel ---- */}
+      <div className="login-right">
+        <form className="login-form" onSubmit={handleSubmit}>
+          <h2>Welcome back</h2>
+          <p className="login-form-sub">Sign in to your account to continue</p>
+
+          {error && <div className="login-error"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="7" stroke="#e22d35" strokeWidth="1.5"/><path d="M8 4.5v4" stroke="#e22d35" strokeWidth="1.5" strokeLinecap="round"/><circle cx="8" cy="11.5" r=".75" fill="#e22d35"/></svg>{error}</div>}
+
+          <div className="login-field">
+            <label htmlFor="login-user">Username</label>
+            <div className="login-input-wrap">
+              <span className="login-input-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 4-6 8-6s8 2 8 6"/></svg></span>
+              <input id="login-user" type="text" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="Enter your username" autoFocus autoComplete="username" />
+            </div>
+          </div>
+
+          <div className="login-field">
+            <label htmlFor="login-pw">Password</label>
+            <div className="login-input-wrap">
+              <span className="login-input-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 118 0v4"/></svg></span>
+              <input id="login-pw" type={showPw ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter your password" autoComplete="current-password" />
+              <button type="button" className="login-pw-toggle" onClick={() => setShowPw(!showPw)} tabIndex={-1} aria-label="Toggle password visibility">
+                {showPw
+                  ? <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" strokeWidth="1.8"><path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+                  : <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" strokeWidth="1.8"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>
+                }
+              </button>
+            </div>
+          </div>
+
+          <button type="submit" className="login-btn" disabled={submitting || !username.trim() || !password}>
+            {submitting ? <><span className="login-btn-spinner" /> Signing in...</> : 'Sign in'}
+          </button>
+
+          <p className="login-form-footer">Trademark Data Extraction System</p>
+        </form>
+      </div>
+    </div>
+  )
+}
+
+
+// ---- Dashboard ----
+
+function Dashboard({ user, onLogout }) {
+  const [status, setStatus] = useState(emptyStatus)
+  const [results, setResults] = useState([])
+  const [mode, setMode] = useState('single')
+  const [numbers, setNumbers] = useState('')
+  const [query, setQuery] = useState('')
+  const [selected, setSelected] = useState(null)
+  const [terminalOpen, setTerminalOpen] = useState(false)
+  const fileInput = useRef(null)
+
+  async function refreshStatus() {
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 5000)
+    try {
+      const response = await fetch('/api/status', { cache: 'no-store', signal: controller.signal })
+      if (response.ok) { const data = await response.json(); setStatus({ ...data, logs: data.logs?.length ? data.logs : ['[INFO] Dashboard System Ready...'] }) }
+    } finally {
+      clearTimeout(timeout)
+    }
+  }
+
+  async function refreshResults() {
+    const response = await fetch('/api/results', { cache: 'no-store' })
+    if (response.ok) setResults((await response.json()).results || [])
+  }
+
+  useEffect(() => {
+    refreshStatus().catch(console.error)
+    refreshResults().catch(console.error)
+    const statusTimer = setInterval(() => refreshStatus().catch(console.error), 3000)
+    const resultsTimer = setInterval(() => refreshResults().catch(console.error), 5000)
+    return () => { clearInterval(statusTimer); clearInterval(resultsTimer) }
+  }, [])
+
+  async function submitNumbers() {
+    if (!numbers.trim()) return startScraping()
+    await fetch('/api/scrape/single', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ numbers }) })
+    setNumbers('')
+    await refreshStatus()
+    await refreshResults()
+  }
+
+  async function uploadFile(event) {
+    const file = event.target.files[0]
+    if (!file) return
+    const formData = new FormData()
+    formData.append('file', file)
+    await fetch('/api/scrape/upload', { method: 'POST', body: formData })
+    event.target.value = ''
+    await refreshStatus()
+    await refreshResults()
+  }
+
+  async function startScraping() { await fetch('/api/scrape/start', { method: 'POST' }); await refreshStatus() }
+  async function stopScraping() { await fetch('/api/scrape/stop', { method: 'POST' }); await refreshStatus() }
+  async function clearData() {
+    if (!window.confirm('Are you sure you want to clear all data?')) return
+    await fetch('/api/scrape/clear', { method: 'POST' })
+    setResults([])
+    await refreshStatus()
+    await refreshResults()
+  }
+  async function clearLogs() {
+    setStatus((current) => ({ ...current, logs: [] }))
+  }
+  async function exportData(format) {
+    if (!results.length) return window.alert('Warning: No trademark data is available to export.')
+    if (!window.confirm(`Export ${results.length} record(s) to ${format.toUpperCase()}?`)) return
+
+    try {
+      const response = await fetch(format === 'excel' ? '/api/export/excel' : '/api/export/json')
+      if (!response.ok) {
+        const error = await response.json().catch(() => ({}))
+        throw new Error(error.error || `Export failed (HTTP ${response.status}).`)
+      }
+      const blob = await response.blob()
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = format === 'excel' ? 'Trade_Mark_Details.xlsx' : 'Trade_Mark_Details.json'
+      link.click()
+      URL.revokeObjectURL(url)
+    } catch (error) {
+      window.alert(error.message || 'Unable to export data. Please try again.')
+    }
+  }
+
+  const filtered = useMemo(() => results.filter((item) => !query.trim() || Object.values(item).some((value) => String(value).toLowerCase().includes(query.toLowerCase()))), [results, query])
+  const columns = ['Application Number', 'Applicant Name', 'status', 'Filing Date', 'TM Applied For', 'Class', 'Requested By', 'Document Info']
+  const fallbackPdfCount = results.reduce((total, item) => total + (Array.isArray(item['Document Info']) ? item['Document Info'].length : 0), 0)
+  const displayTotal = status.total || results.length
+  const displayCompleted = status.completed || results.length
+  const displayPending = status.total ? status.pending : 0
+  const displayPdfCount = status.pdf_count || fallbackPdfCount
+
+  return <div className="app-shell">
+    <header className="topbar">
+      <div className="brand-mark">▥</div>
+      <div className="brand-copy"><h1>IP India Trademark Intelligence</h1><p>Trademark data and document extraction</p></div>
+      <div className="run-status">{status.is_running ? `Scraping #${status.current_app}` : 'System Idle'}</div>
+      <div className="user-badge" title={`Logged in as ${user.username}`}>
+        <span className="user-avatar">{(user.full_name || user.username)[0].toUpperCase()}</span>
+        <span className="user-name">{user.full_name || user.username}</span>
+        <button className="logout-btn" onClick={onLogout} title="Sign Out">⏻</button>
+      </div>
+      <div className="top-actions">
+        <button className="warning" onClick={clearData}>▣ Clear All Data</button>
+        <button disabled={!results.length} onClick={() => exportData('excel')}>▤ Export Excel</button>
+        <button className="outline" disabled={!results.length} onClick={() => exportData('json')}>{'{ }'} Export JSON</button>
+      </div>
+    </header>
+    <section className="metrics"><Metric label="Total Applications" value={displayTotal} tone="blue" icon="☷" /><Metric label="Extracted Records" value={displayCompleted} tone="green" icon="✓" /><Metric label="Pending Queue" value={displayPending} tone="amber" icon="↻" /><Metric label="Downloaded PDFs" value={displayPdfCount} tone="red" icon="▣" /></section>
+    <div className="dashboard-grid"><aside className="left-column"><section className="panel input-panel"><div className="mode-switch"><button className={mode === 'single' ? 'active' : ''} onClick={() => setMode('single')}>▦ Manual Input</button><button className={mode === 'upload' ? 'active' : ''} onClick={() => setMode('upload')}>▤ Excel Upload</button></div><button className="pause" disabled={!status.is_running} onClick={stopScraping}>Ⅱ Pause Worker</button>{mode === 'single' ? <div className="input-stack"><input value={numbers} onChange={(event) => setNumbers(event.target.value)} placeholder="Application Numbers" /><button className="success" disabled={status.is_running} onClick={submitNumbers}>▶ Start Scraper</button></div> : <div className="upload-stack"><button className="dropzone" onClick={() => fileInput.current?.click()}>☁ <span>Upload Excel (.xlsx)<small>Use the "trademark Numbers" column</small></span></button><input ref={fileInput} type="file" accept=".xlsx" hidden onChange={uploadFile} /><button className="success" disabled={status.is_running} onClick={startScraping}>▶ Start Scraper</button></div>}</section><section className="panel log-panel"><div className="panel-heading"><h2>〉_ Activity Terminal</h2><button className="full-view-button" onClick={() => setTerminalOpen(true)}>Full View</button></div><div className="logs">{(status.logs || []).map((log, index) => <div key={`${log}-${index}`} className={log.includes('ERROR') ? 'error' : log.includes('SUCCESS') ? 'success-text' : ''}>{log}</div>)}</div></section></aside><main className="panel results-panel"><div className="results-toolbar"><div><h2>▦ Extracted Trademark Records</h2><p>Showing {filtered.length} of {results.length} records</p></div><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Filter by App #, Applicant, Status, User..." /></div><div className="table-scroll"><table><thead><tr>{columns.map((column) => <th key={column}>{column === 'Document Info' ? 'PDF Documents' : column === 'Requested By' ? 'Requested By' : column}</th>)}<th>Action</th></tr></thead><tbody>{!filtered.length ? <tr><td colSpan={columns.length + 1} className="empty">No matching trademark records found.</td></tr> : filtered.map((item) => <ResultRow key={item['Application Number']} item={item} columns={columns} onOpen={() => setSelected(item)} />)}</tbody></table></div></main></div>
+    {selected && <div className="modal-backdrop" onClick={() => setSelected(null)}><section className="modal" onClick={(event) => event.stopPropagation()}><div className="panel-heading"><h2>Application #{selected['Application Number']}</h2><button onClick={() => setSelected(null)}>×</button></div>{Object.entries(selected).map(([key, value]) => <div className="detail" key={key}><b>{key}</b><span>{key === 'Document Info' ? <DocumentLinks documents={value} appNo={String(selected['Application Number'] || '')} /> : typeof value === 'object' ? JSON.stringify(value) : String(value || '-')}</span></div>)}</section></div>}
+    {terminalOpen && <div className="modal-backdrop" onClick={() => setTerminalOpen(false)}><section className="modal terminal-modal" onClick={(event) => event.stopPropagation()}><div className="panel-heading"><h2>Activity Terminal — Full View</h2><div className="terminal-actions"><button onClick={clearLogs}>Clear Logs</button><button onClick={() => setTerminalOpen(false)}>×</button></div></div><div className="logs terminal-full-logs">{(status.logs || []).map((log, index) => <div key={`${log}-${index}`} className={log.includes('ERROR') ? 'error' : log.includes('SUCCESS') ? 'success-text' : ''}>{log}</div>)}</div></section></div>}
+  </div>
+}
+
+function Metric({ label, value, tone, icon }) { return <div className={`metric ${tone}`}><strong>{icon}</strong><div><span>{label}</span><b>{value || 0}</b></div></div> }
+function ResultRow({ item, columns, onOpen }) { const appNo = String(item['Application Number'] || ''); return <tr>{columns.map((column) => <td key={column}>{column === 'Application Number' ? <span className="app-number">#{item[column]}</span> : column === 'Applicant Name' ? <b>{item[column] || '-'}</b> : column === 'status' ? <span className="status-pill">{item[column] || '-'}</span> : column === 'Requested By' ? <span className="requested-by-pill">{item[column] || '-'}</span> : column === 'Document Info' ? <DocumentLinks documents={item[column]} appNo={appNo} preview /> : typeof item[column] === 'object' ? JSON.stringify(item[column]) : item[column] || '-'}</td>)}<td><button className="view-button" onClick={onOpen} aria-label="View full details">&#128065;</button></td></tr> }
+
+function DocumentLinks({ documents, appNo, preview = false }) { if (!Array.isArray(documents) || !documents.length) return '-'; const visible = preview ? documents.slice(0, 2) : documents; return <>{visible.map((document) => { const filename = document.FileName?.endsWith('.pdf') ? document.FileName : `${document.FileName}.pdf`; return <a className="pdf-link" key={filename} href={`/api/download/pdf/${encodeURIComponent(appNo)}/${encodeURIComponent(filename)}`} target="_blank" rel="noreferrer">▣ {document.FileName || 'Document'}</a> })}{preview && documents.length > visible.length && <span className="pdf-more">+{documents.length - visible.length} more in details</span>}</> }
+
+export default App

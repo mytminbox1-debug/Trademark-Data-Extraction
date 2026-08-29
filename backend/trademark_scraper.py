@@ -1,0 +1,461 @@
+import os
+import re
+import html
+import time
+import random
+import requests
+from parsel import Selector
+from backend.config import (
+    BASE_URL, DATA_DIR,
+    DELAY_BETWEEN_STEPS_MIN, DELAY_BETWEEN_STEPS_MAX,
+    DELAY_REQUEST_JITTER_MIN, DELAY_REQUEST_JITTER_MAX,
+    USER_AGENT_POOL,
+)
+from backend.captcha_solver import solve_math_captcha, rsa_encrypt
+from backend.auth_handler import load_or_refresh_cookies
+
+
+def log_message(msg: str, app_no: str = None):
+    try:
+        print(msg)
+    except Exception:
+        pass
+    try:
+        from backend.app import log_message as _log_msg
+        _log_msg(msg, app_no)
+    except Exception:
+        pass
+
+
+def check_stop_requested():
+    try:
+        from backend.app import check_stop_requested as _chk
+        _chk()
+    except Exception as e:
+        if "paused" in str(e) or "ScraperStoppedException" in type(e).__name__:
+            raise e
+
+
+class TrademarkScraper:
+    def __init__(self, session: requests.Session = None):
+        self.session = session or requests.Session()
+        self.headers = {
+            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+            'Accept-Language': 'en-US,en;q=0.9',
+            'Connection': 'keep-alive',
+            'User-Agent': random.choice(USER_AGENT_POOL),
+        }
+
+    def _human_delay(self):
+        """Small random jitter before each HTTP request to mimic human browsing."""
+        delay = random.uniform(DELAY_REQUEST_JITTER_MIN, DELAY_REQUEST_JITTER_MAX)
+        time.sleep(delay)
+
+    def _step_delay(self, step_name: str = ""):
+        """Longer random delay between major scraping steps to look natural."""
+        delay = random.uniform(DELAY_BETWEEN_STEPS_MIN, DELAY_BETWEEN_STEPS_MAX)
+        if step_name:
+            log_message(f"[INFO] ⏳ Waiting {delay:.1f}s before {step_name}...")
+        time.sleep(delay)
+
+    def _ensure_session(self):
+        check_stop_requested()
+        load_or_refresh_cookies(self.session, self.headers)
+
+    def select_search_mode(self):
+        """
+        Posts Location=National to ViewRegisterForm to initialize search session.
+        """
+        try:
+            check_stop_requested()
+            self._ensure_session()
+            log_message("[INFO] 🔵 Step 1: Initializing HTTP Session & National Mode Token...")
+            self._human_delay()
+            res_ereg = self.session.get(f"{BASE_URL}/TradeMarkApplication/eregister", headers=self.headers, timeout=10)
+            token_match = re.search(r'name="AntiforgeryToken".*?value="(.*?)"', res_ereg.text)
+            if token_match:
+                token_ereg = token_match.group(1)
+                headers_form = self.headers.copy()
+                headers_form["Content-Type"] = "application/x-www-form-urlencoded"
+                self._human_delay()
+                self.session.post(
+                    f"{BASE_URL}/TradeMarkApplication/ViewRegisterForm",
+                    headers=headers_form,
+                    data={"Location": "National", "AntiforgeryToken": token_ereg},
+                    timeout=10
+                )
+        except Exception as e:
+            if "paused" in str(e):
+                raise e
+            log_message(f"[WARNING] 🟡 Failed to set National search mode: {e}")
+
+    def get_antiforgery_token(self) -> str:
+        check_stop_requested()
+        self._ensure_session()
+        self._human_delay()
+        res = self.session.get(f"{BASE_URL}/TradeMarkApplication/ViewRegistered", headers=self.headers, timeout=10)
+        token_match = re.search(r'name="AntiforgeryToken".*?value="(.*?)"', res.text)
+        if not token_match:
+            raise ValueError("AntiforgeryToken not found on ViewRegistered page.")
+        return token_match.group(1)
+
+    def solve_captcha(self) -> str:
+        check_stop_requested()
+        self._ensure_session()
+        log_message("[INFO] 🔵 Step 2: Fetching & Solving Arithmetic CAPTCHA...")
+        self._human_delay()
+        res = self.session.get(f"{BASE_URL}/TradeMarkApplication/GetCaptcha", headers=self.headers, timeout=10)
+        question = res.json().get("question", "")
+        answer = solve_math_captcha(question)
+        log_message(f"[SUCCESS] 🟢 CAPTCHA Solved: '{question}' -> Answer: {answer}")
+        return answer
+
+    def get_public_key(self) -> str:
+        check_stop_requested()
+        self._ensure_session()
+        self._human_delay()
+        res = self.session.get(f"{BASE_URL}/Crypto/GetPublicKey", headers=self.headers, timeout=10)
+        return res.text.strip()
+
+    def validate_captcha(self, answer: str, public_key: str):
+        check_stop_requested()
+        self._ensure_session()
+        encrypted = rsa_encrypt(answer, public_key)
+        payload = {"encryptedData": encrypted}
+        self._human_delay()
+        res = self.session.post(f"{BASE_URL}/TradeMarkApplication/ValidateCaptchaAjax", headers=self.headers, json=payload, timeout=10)
+        if not res.json().get("success"):
+            raise ValueError("CAPTCHA validation failed.")
+
+    def store_application(self, app_no: str, public_key: str):
+        check_stop_requested()
+        self._ensure_session()
+        encrypted = rsa_encrypt(app_no, public_key)
+        payload = {"encryptedData": encrypted}
+        self._human_delay()
+        res = self.session.post(f"{BASE_URL}/TradeMarkApplication/StoreSessionDataEncrypted", headers=self.headers, json=payload, timeout=10)
+        if not res.json().get("success"):
+            raise ValueError("Store application session failed.")
+
+    def track_click(self):
+        check_stop_requested()
+        self._ensure_session()
+        self._human_delay()
+        self.session.post(f"{BASE_URL}/Home/TrackClick", headers=self.headers, json={}, timeout=10)
+
+    def submit_form(self, token: str, captcha_answer: str, app_no: str) -> str:
+        check_stop_requested()
+        self._ensure_session()
+        log_message(f"[INFO] 🔵 Step 3: Submitting Search Request for Application #{app_no}...")
+        form_data = {
+            "ApplicationNumber": str(app_no),
+            "CaptchModel.CaptchaAnswer": captcha_answer,
+            "__Invariant": "CaptchModel.CaptchaAnswer",
+            "AntiforgeryToken": token
+        }
+        headers_form = self.headers.copy()
+        headers_form["Content-Type"] = "application/x-www-form-urlencoded"
+        self._human_delay()
+        res = self.session.post(f"{BASE_URL}/TradeMarkApplication/ViewRegistration", headers=headers_form, data=form_data, timeout=15)
+        return res.text
+
+    def extract_modal_details(self, res_html: str) -> dict:
+        """
+        Scrapes all detailed fields from the application details modal popup.
+        """
+        try:
+            check_stop_requested()
+            # Website uses ViewAppDetails() function, NOT Details()
+            doc_token_match = re.search(r"onclick=\"ViewAppDetails\('([^']+)'\)\"", res_html)
+            if not doc_token_match:
+                doc_token_match = re.search(r'onclick="ViewAppDetails\(\'([^\']+)\'\)"', res_html)
+            if not doc_token_match:
+                log_message("[WARNING] 🟡 Modal: ViewAppDetails token not found in response HTML")
+                return {}
+
+            det_token = html.unescape(doc_token_match.group(1))
+            tab_token_val = self.headers.get("Tab-Token", "")
+            try:
+                c_val = self.session.cookies.get("TabToken")
+                if c_val:
+                    tab_token_val = c_val
+            except Exception:
+                pass
+
+            headers_form = {
+                'Accept': '*/*',
+                'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                'Origin': 'https://tmrsearch.ipindia.gov.in',
+                'Tab-Token': tab_token_val,
+                'User-Agent': self.headers['User-Agent'],
+                'X-Requested-With': 'XMLHttpRequest',
+            }
+
+            # Try ViewAppDetails endpoint first, then fallback to Details
+            self._human_delay()
+            res = self.session.post(f"{BASE_URL}/RegisteredTM/ViewAppDetails", headers=headers_form, data={'token': det_token}, timeout=15)
+            if res.status_code != 200 or not res.text.strip():
+                log_message(f"[WARNING] 🟡 ViewAppDetails returned {res.status_code}, trying /Details...")
+                res = self.session.post(f"{BASE_URL}/RegisteredTM/Details", headers=headers_form, data={'token': det_token}, timeout=15)
+            if res.status_code != 200:
+                log_message(f"[WARNING] 🟡 Modal Details API returned status {res.status_code}")
+                return {}
+
+            sel = Selector(res.text)
+            modal_data = {}
+
+            # Strategy 1: Try class/style-based selectors (structured tables)
+            label_xpath = '//table[contains(@class,"table")]//td[contains(@class,"label")]|//table[contains(@class,"table")]//td[contains(@style,"font-weight:bold")]|//table//td[contains(@style,"font-weight:bold")]|//table//td[contains(@style,"font-weight: bold")]'
+            for td in sel.xpath(label_xpath):
+                label_raw = td.xpath('string(.)').get("").strip()
+                label_clean = re.sub(r'[\r\n\t:]+', ' ', label_raw).strip()
+                if not label_clean:
+                    continue
+                val_td = td.xpath('following-sibling::td[1]')
+                if val_td:
+                    val_raw = val_td.xpath('string(.)').get("").strip()
+                    val_clean = re.sub(r'[\r\n\t]+', ' ', val_raw).strip()
+                    if label_clean and val_clean:
+                        modal_data[f"Modal {label_clean}"] = val_clean
+
+            # Strategy 2: Fallback - iterate all tr rows, treat td[1] as label, td[2] as value
+            if not modal_data:
+                log_message(f"[WARNING] 🟡 Modal: Strategy 1 XPath found no fields, trying row-based fallback...")
+                for tr in sel.xpath('//table//tr'):
+                    tds = tr.xpath('.//td')
+                    if len(tds) >= 2:
+                        label_raw = tds[0].xpath('string(.)').get("").strip()
+                        label_clean = re.sub(r'[\r\n\t:]+', ' ', label_raw).strip()
+                        val_raw = tds[1].xpath('string(.)').get("").strip()
+                        val_clean = re.sub(r'[\r\n\t]+', ' ', val_raw).strip()
+                        if label_clean and val_clean and len(label_clean) < 60:
+                            modal_data[f"Modal {label_clean}"] = val_clean
+
+            if modal_data:
+                log_message(f"[SUCCESS] 🟢 Step 4: Extracted {len(modal_data)} modal popup fields.")
+            else:
+                log_message(f"[WARNING] 🟡 Modal: No fields extracted. Response snippet: {res.text[:400]}")
+
+            return modal_data
+        except Exception as e:
+            if "paused" in str(e):
+                raise e
+            log_message(f"[WARNING] 🟡 Could not extract modal details: {e}")
+            return {}
+
+    def extract_and_download_documents(self, doc_tokens: list, app_no: str) -> list:
+        """
+        Fetches document list and downloads all related PDFs into data/<app_no>/documents/
+        """
+        if not doc_tokens:
+            return []
+
+        try:
+            check_stop_requested()
+            doc_token = doc_tokens[0]
+            tab_token_val = self.headers.get("Tab-Token", "")
+            try:
+                c_val = self.session.cookies.get("TabToken")
+                if c_val:
+                    tab_token_val = c_val
+            except Exception:
+                pass
+
+            headers_form = {
+                'Accept': '*/*',
+                'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                'Origin': 'https://tmrsearch.ipindia.gov.in',
+                'Tab-Token': tab_token_val,
+                'User-Agent': self.headers['User-Agent'],
+                'X-Requested-With': 'XMLHttpRequest',
+            }
+
+            self._human_delay()
+            res = self.session.post(f"{BASE_URL}/RegisteredTM/GetDocumentsDetails", headers=headers_form, data={'token': doc_token}, timeout=15)
+            if res.status_code != 200:
+                log_message(f"[WARNING] 🟡 Documents API returned status {res.status_code} for #{app_no}")
+                return []
+
+            sel = Selector(res.text)
+
+            # Try specific class first, then fallback to any table with rows
+            all_rows = sel.xpath('//table[@class="document-table"]//tr').getall()
+            if not all_rows:
+                all_rows = sel.xpath('//table//tr').getall()
+
+            # Log raw HTML snippet for debugging if no rows found
+            if not all_rows:
+                log_message(f"[WARNING] 🟡 No document table rows found for #{app_no}. Response snippet: {res.text[:300]}")
+
+            doc_records = []
+
+            log_message(f"[INFO] 🔵 Step 5: Downloading PDF documents for #{app_no}...", app_no)
+
+            for row_no, row in enumerate(all_rows):
+                check_stop_requested()
+                if row_no == 0:
+                    continue
+                row_sel = Selector(row)
+                name_elem = row_sel.xpath('.//td[2]//text()').get()
+                if not name_elem:
+                    continue
+                name = name_elem.strip()
+                doc_date_elem = row_sel.xpath('.//td[3]//text()').get()
+                doc_date = doc_date_elem.strip() if doc_date_elem else ""
+
+                # Try td[4] first, then td[last()] for View link
+                link_elem = row_sel.xpath('.//td[4]//a/@href').get() or row_sel.xpath('.//td[last()]//a/@href').get()
+                if not link_elem:
+                    # Also try any anchor inside any td
+                    link_elem = row_sel.xpath('.//a/@href').get()
+                if not link_elem:
+                    continue
+                link_str = link_elem.strip()
+
+                if link_str.startswith("http"):
+                    doc_url = link_str
+                elif link_str.startswith("/"):
+                    doc_url = f"https://tmrsearch.ipindia.gov.in{link_str}"
+                else:
+                    doc_url = f"{BASE_URL}/{link_str}"
+
+                self._human_delay()
+                doc_res = self.session.get(doc_url, stream=True, headers=self.headers, timeout=15)
+                if doc_res.status_code == 200:
+                    content_type = doc_res.headers.get("Content-Type", "application/pdf").split(';')[0]
+                    clean_filename = re.sub(r'[\\/*?:"<>|]', "_", name)
+                    if not clean_filename.lower().endswith(".pdf"):
+                        clean_filename += ".pdf"
+
+                    doc_records.append({
+                        "FileName": name,
+                        "Timestamp": doc_date,
+                        "Type": content_type
+                    })
+
+                    download_dir = os.path.join(os.getcwd(), DATA_DIR, str(app_no), "documents")
+                    os.makedirs(download_dir, exist_ok=True)
+                    file_path = os.path.join(download_dir, clean_filename)
+
+                    with open(file_path, "wb") as fp:
+                        fp.write(doc_res.content)
+
+                    msg = f"[SUCCESS] 🟢 Downloaded PDF Document for #{app_no}: '{clean_filename}' ({len(doc_res.content)} bytes)"
+                    log_message(msg, str(app_no))
+                else:
+                    log_message(f"[WARNING] 🟡 PDF download failed for #{app_no} - Status: {doc_res.status_code} URL: {doc_url}", app_no)
+
+            return doc_records
+
+        except Exception as e:
+            if "paused" in str(e):
+                raise e
+            msg = f"[WARNING] 🟡 Failed to extract documents for #{app_no}: {e}"
+            log_message(msg, str(app_no))
+            return []
+
+    def scrape_trademark(self, app_no: str) -> dict:
+        """
+        Orchestrates full scraping pipeline for a trademark application number.
+        Extracts all available fields directly from the main results table.
+        """
+        check_stop_requested()
+        # Rotate User-Agent for each new application to reduce fingerprinting
+        self.headers['User-Agent'] = random.choice(USER_AGENT_POOL)
+        self._ensure_session()
+        self.select_search_mode()
+
+        self._step_delay("fetching antiforgery token")
+        check_stop_requested()
+        token = self.get_antiforgery_token()
+
+        self._step_delay("solving CAPTCHA")
+        captcha = self.solve_captcha()
+        public_key = self.get_public_key()
+
+        self._step_delay("validating CAPTCHA")
+        check_stop_requested()
+        self.validate_captcha(captcha, public_key)
+        self.store_application(app_no, public_key)
+        self.track_click()
+
+        self._step_delay("submitting search form")
+        check_stop_requested()
+        res_html = self.submit_form(token, captcha, app_no)
+        sel = Selector(res_html)
+
+        # ---- Extract from main results table ----
+        # Table: class="nav-justified table table-bordered"
+        # Columns: [1]TradeMarkNo [2]DateOfApp [3]Class [4]FilingMode [5]TradeMark [6]TMType [7]UserDetail [8]Publication [9]ValidUpto [10]ProprietorName
+        main_row = sel.xpath('//div[@class="table-responsive"]//table[contains(@class,"nav-justified")]//tr[2]')
+        if not main_row:
+            main_row = sel.xpath('//table[contains(@class,"nav-justified") and contains(@class,"table-bordered")]//tr[2]')
+
+        def _td(n):
+            return (main_row.xpath(f'.//td[{n}]//text()').getall() or [''])
+        def _td_text(n):
+            return ' '.join(t.strip() for t in _td(n) if t.strip())
+
+        app_no_extracted = main_row.xpath('.//td[1]//a/text()').get('').strip() or str(app_no)
+        filing_date      = _td_text(2)
+        class_no         = _td_text(3)
+        filing_mode      = _td_text(4)
+        tm_applied_for   = _td_text(5)
+        tm_type          = _td_text(6)
+        user_detail      = _td_text(7)
+        publication      = _td_text(8)
+        valid_upto       = _td_text(9)
+        proprietor_name  = _td_text(10)
+
+        # Status from first nav-justified table (Status: row)
+        status_text = sel.xpath('//table[@class="nav-justified"]//tr[contains(., "Status:")]//span[contains(@style, "color:red")]/text()').get("").strip()
+        if not status_text:
+            status_text = sel.xpath('//table[@class="nav-justified"]//tr[contains(., "Status")]//span[contains(@style, "color:red")]/text()').get("").strip()
+        if not status_text:
+            status_text = sel.xpath('//span[contains(text(),"Status")]/following-sibling::span/text()').get("").strip()
+        if not status_text:
+            status_text = "Under Examination"
+
+        data = {
+            "Application Number": app_no_extracted,
+            "Applicant Name": proprietor_name,
+            "status": status_text,
+            "Filing Date": filing_date,
+            "Class": class_no,
+            "TM Applied For": tm_applied_for,
+            "TM Type": tm_type,
+            "Filing Mode": filing_mode,
+            "User Detail": user_detail,
+            "Publication Details": publication,
+            "Valid Upto": valid_upto,
+        }
+
+        log_message(f"[INFO] 🔵 Step 4: Extracted main table data - Class: {class_no}, TM: {tm_applied_for}, Applicant: {proprietor_name[:30] if proprietor_name else 'N/A'}")
+
+        # ---- Extract modal details via ViewAppDetails ----
+        self._step_delay("extracting modal details")
+        check_stop_requested()
+        modal_details = self.extract_modal_details(res_html)
+        data.update(modal_details)
+
+        # ---- Extract and download documents ----
+        # Documents token uses HTML entities like &#x2B; which must be decoded
+        self._step_delay("fetching documents")
+        check_stop_requested()
+        raw_doc_tokens = re.findall(r"onclick=\"Documents\(['\"]([^'\"]+)['\"]\)\"", res_html)
+        if not raw_doc_tokens:
+            # Try alternate quote style
+            raw_doc_tokens = re.findall(r"onclick=\"Documents\('([^']+)'\)\"", res_html)
+        if not raw_doc_tokens:
+            raw_doc_tokens = re.findall(r'onclick="Documents\(\'([^\']+)\'\)"', res_html)
+        # Decode HTML entities in token
+        doc_tokens = [html.unescape(t) for t in raw_doc_tokens]
+        log_message(f"[INFO] 🔵 Document tokens found: {len(doc_tokens)}")
+
+        doc_records = self.extract_and_download_documents(doc_tokens, app_no)
+
+        if not data.get("Application Number") or data.get("Application Number") == "0":
+            data["Application Number"] = str(app_no)
+
+        data["Document Info"] = doc_records
+        return data
