@@ -5,8 +5,7 @@ from datetime import datetime, timezone
 
 import bcrypt
 import pandas as pd
-from sqlalchemy import DateTime, Integer, String, create_engine, func, select
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import DateTime, Integer, String, create_engine, func, select, JSON
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 from backend.config import DATABASE_URL, INPUT_EXCEL_PATH, OUTPUT_JSON_PATH
@@ -43,21 +42,26 @@ class TrademarkRecord(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     application_number: Mapped[str] = mapped_column(String(64), index=True)
     requested_by: Mapped[str] = mapped_column(String(64), default="", server_default="", index=True)
-    data: Mapped[dict] = mapped_column(JSONB)
+    data: Mapped[dict] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
 
-if not DATABASE_URL:
-    raise RuntimeError("DATABASE_URL is not configured in .env")
+# Configure SQLAlchemy Engine
+if DATABASE_URL.startswith("sqlite"):
+    engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
+else:
+    engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 
-engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 
 
 def init_db() -> None:
     Base.metadata.create_all(engine)
-    _auto_migrate()
+    try:
+        _auto_migrate()
+    except Exception as e:
+        print(f"[WARN] Auto-migrate warning: {e}")
     _seed_env_users()
 
 
@@ -128,6 +132,17 @@ def _seed_env_users() -> None:
         with SessionLocal.begin() as session:
             session.add(User(username=username, password_hash=hashed, full_name=full_name))
         print(f"[INFO] Created user '{username}' ({full_name})")
+
+    # If database has 0 users, create a default admin user
+    with SessionLocal() as session:
+        user_count = session.scalar(select(func.count(User.id)))
+        if user_count == 0:
+            default_user = os.getenv("ADMIN_USERNAME", "admin")
+            default_pass = os.getenv("ADMIN_PASSWORD", "admin123")
+            hashed = bcrypt.hashpw(default_pass.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+            session.add(User(username=default_user, password_hash=hashed, full_name="Admin User"))
+            session.commit()
+            print(f"[INFO] Created default user '{default_user}'")
 
 
 def verify_user(username: str, password: str):

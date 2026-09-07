@@ -8,7 +8,17 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # Base URLs & Endpoints
 BASE_URL = "https://tmrsearch.ipindia.gov.in/estatus"
-DATABASE_URL = os.getenv("DATABASE_URL", "")
+
+# Normalize PostgreSQL URL if provided by Render (postgres:// -> postgresql://)
+_raw_db_url = os.getenv("DATABASE_URL", "").strip()
+if _raw_db_url.startswith("postgres://"):
+    _raw_db_url = _raw_db_url.replace("postgres://", "postgresql://", 1)
+
+# Default to SQLite if no DATABASE_URL is provided
+if not _raw_db_url:
+    DATABASE_URL = f"sqlite:///{os.path.join(PROJECT_ROOT, 'trademark.db')}"
+else:
+    DATABASE_URL = _raw_db_url
 
 # Credentials & User Settings
 EMAIL = os.getenv("EMAIL", "nirajchauhan5911@gmail.com")
