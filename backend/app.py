@@ -456,7 +456,7 @@ def stop_scraping():
 @app.route("/api/download/pdf/<app_no>/<filename>")
 @login_required
 def download_pdf(app_no, filename):
-    doc_dir = os.path.join(os.getcwd(), DATA_DIR, str(app_no), "documents")
+    doc_dir = os.path.join(DATA_DIR, str(app_no), "documents")
     return send_from_directory(doc_dir, filename, as_attachment=False)
 
 

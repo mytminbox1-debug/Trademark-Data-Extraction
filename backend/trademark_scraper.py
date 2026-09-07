@@ -248,6 +248,7 @@ class TrademarkScraper:
         Fetches document list and downloads all related PDFs into data/<app_no>/documents/
         """
         if not doc_tokens:
+            log_message(f"[INFO] 🔵 No document tokens found for #{app_no}")
             return []
 
         try:
@@ -271,9 +272,27 @@ class TrademarkScraper:
             }
 
             self._human_delay()
-            res = self.session.post(f"{BASE_URL}/RegisteredTM/GetDocumentsDetails", headers=headers_form, data={'token': doc_token}, timeout=15)
-            if res.status_code != 200:
-                log_message(f"[WARNING] 🟡 Documents API returned status {res.status_code} for #{app_no}")
+            # Try multiple possible endpoints for documents modal
+            endpoints_to_try = [
+                f"{BASE_URL}/RegisteredTM/GetDocumentsDetails",
+                f"{BASE_URL}/RegisteredTM/UploadedDocuments",
+                f"{BASE_URL}/RegisteredTM/ViewUploadedDocuments",
+                f"{BASE_URL}/RegisteredTM/Documents",
+                f"{BASE_URL}/TradeMarkApplication/GetDocumentsDetails",
+            ]
+
+            res = None
+            for ep in endpoints_to_try:
+                try:
+                    candidate_res = self.session.post(ep, headers=headers_form, data={'token': doc_token}, timeout=15)
+                    if candidate_res.status_code == 200 and ("<table" in candidate_res.text.lower() or "document" in candidate_res.text.lower()):
+                        res = candidate_res
+                        break
+                except Exception:
+                    continue
+
+            if res is None or res.status_code != 200:
+                log_message(f"[WARNING] 🟡 Documents API returned no valid table for #{app_no}")
                 return []
 
             sel = Selector(res.text)
@@ -281,14 +300,14 @@ class TrademarkScraper:
             # Try specific class first, then fallback to any table with rows
             all_rows = sel.xpath('//table[@class="document-table"]//tr').getall()
             if not all_rows:
+                all_rows = sel.xpath('//table[contains(@class,"table")]//tr').getall()
+            if not all_rows:
                 all_rows = sel.xpath('//table//tr').getall()
 
-            # Log raw HTML snippet for debugging if no rows found
             if not all_rows:
                 log_message(f"[WARNING] 🟡 No document table rows found for #{app_no}. Response snippet: {res.text[:300]}")
 
             doc_records = []
-
             log_message(f"[INFO] 🔵 Step 5: Downloading PDF documents for #{app_no}...", app_no)
 
             for row_no, row in enumerate(all_rows):
@@ -297,20 +316,40 @@ class TrademarkScraper:
                     continue
                 row_sel = Selector(row)
                 name_elem = row_sel.xpath('.//td[2]//text()').get()
-                if not name_elem:
+                if not name_elem or "Document description" in name_elem:
                     continue
                 name = name_elem.strip()
                 doc_date_elem = row_sel.xpath('.//td[3]//text()').get()
                 doc_date = doc_date_elem.strip() if doc_date_elem else ""
 
-                # Try td[4] first, then td[last()] for View link
-                link_elem = row_sel.xpath('.//td[4]//a/@href').get() or row_sel.xpath('.//td[last()]//a/@href').get()
-                if not link_elem:
-                    # Also try any anchor inside any td
-                    link_elem = row_sel.xpath('.//a/@href').get()
-                if not link_elem:
+                # Look for link in td[4], td[last()], or any td
+                link_elem = (
+                    row_sel.xpath('.//td[4]//a/@href').get() or
+                    row_sel.xpath('.//td[last()]//a/@href').get() or
+                    row_sel.xpath('.//a[contains(text(),"View") or contains(text(),"view")]/@href').get() or
+                    row_sel.xpath('.//a/@href').get()
+                )
+
+                # Also check onclick attributes
+                onclick_elem = (
+                    row_sel.xpath('.//td[4]//a/@onclick').get() or
+                    row_sel.xpath('.//td[last()]//a/@onclick').get() or
+                    row_sel.xpath('.//a/@onclick').get() or
+                    row_sel.xpath('.//input/@onclick').get()
+                )
+
+                link_str = (link_elem or "").strip()
+                if not link_str or link_str.startswith("javascript:") or link_str == "#":
+                    if onclick_elem:
+                        # Extract URL from window.open or function parameter
+                        url_match = re.search(r"['\"]([^'\"]+\.pdf[^'\"]*)['\"]", onclick_elem, re.IGNORECASE)
+                        if not url_match:
+                            url_match = re.search(r"\(['\"]([^'\"]+)['\"]\)", onclick_elem)
+                        if url_match:
+                            link_str = url_match.group(1).strip()
+
+                if not link_str or link_str.startswith("javascript:") or link_str == "#":
                     continue
-                link_str = link_elem.strip()
 
                 if link_str.startswith("http"):
                     doc_url = link_str
@@ -320,8 +359,8 @@ class TrademarkScraper:
                     doc_url = f"{BASE_URL}/{link_str}"
 
                 self._human_delay()
-                doc_res = self.session.get(doc_url, stream=True, headers=self.headers, timeout=15)
-                if doc_res.status_code == 200:
+                doc_res = self.session.get(doc_url, stream=True, headers=self.headers, timeout=20)
+                if doc_res.status_code == 200 and len(doc_res.content) > 100:
                     content_type = doc_res.headers.get("Content-Type", "application/pdf").split(';')[0]
                     clean_filename = re.sub(r'[\\/*?:"<>|]', "_", name)
                     if not clean_filename.lower().endswith(".pdf"):
@@ -333,7 +372,7 @@ class TrademarkScraper:
                         "Type": content_type
                     })
 
-                    download_dir = os.path.join(os.getcwd(), DATA_DIR, str(app_no), "documents")
+                    download_dir = os.path.join(DATA_DIR, str(app_no), "documents")
                     os.makedirs(download_dir, exist_ok=True)
                     file_path = os.path.join(download_dir, clean_filename)
 
@@ -439,17 +478,40 @@ class TrademarkScraper:
         data.update(modal_details)
 
         # ---- Extract and download documents ----
-        # Documents token uses HTML entities like &#x2B; which must be decoded
+        # Support all button variations: UploadedDocuments, Documents, ViewUploadedDocuments, etc.
         self._step_delay("fetching documents")
         check_stop_requested()
-        raw_doc_tokens = re.findall(r"onclick=\"Documents\(['\"]([^'\"]+)['\"]\)\"", res_html)
-        if not raw_doc_tokens:
-            # Try alternate quote style
-            raw_doc_tokens = re.findall(r"onclick=\"Documents\('([^']+)'\)\"", res_html)
-        if not raw_doc_tokens:
-            raw_doc_tokens = re.findall(r'onclick="Documents\(\'([^\']+)\'\)"', res_html)
-        # Decode HTML entities in token
-        doc_tokens = [html.unescape(t) for t in raw_doc_tokens]
+
+        doc_token_matches = []
+        # 1. XPath search on elements containing Document in text, value, or onclick
+        for onclick_val in sel.xpath('//*[contains(@value, "Document") or contains(text(), "Document") or contains(@onclick, "Document") or contains(@onclick, "document")]/@onclick').getall():
+            m = re.search(r"\(['\"]?([^'\")\s]+)['\"]?\)", onclick_val)
+            if m:
+                doc_token_matches.append(m.group(1))
+
+        # 2. Comprehensive Regex patterns across the entire HTML
+        doc_patterns = [
+            r"onclick=[\"'][A-Za-z0-9_]*Document[A-Za-z0-9_]*\(['\"]([^'\"]+)['\"]\)",
+            r"onclick=[\"']UploadedDocuments\(['\"]([^'\"]+)['\"]\)",
+            r"onclick=[\"']Documents\(['\"]([^'\"]+)['\"]\)",
+            r"onclick=[\"']ViewUploadedDocuments\(['\"]([^'\"]+)['\"]\)",
+            r"onclick=[\"']ViewDocuments\(['\"]([^'\"]+)['\"]\)",
+            r"onclick=[\"']GetDocumentsDetails\(['\"]([^'\"]+)['\"]\)",
+        ]
+        for pat in doc_patterns:
+            matches = re.findall(pat, res_html, re.IGNORECASE)
+            if matches:
+                doc_token_matches.extend(matches)
+
+        # Deduplicate while preserving order & decode HTML entities
+        seen_tokens = set()
+        doc_tokens = []
+        for t in doc_token_matches:
+            unescaped = html.unescape(t.strip())
+            if unescaped and unescaped not in seen_tokens:
+                seen_tokens.add(unescaped)
+                doc_tokens.append(unescaped)
+
         log_message(f"[INFO] 🔵 Document tokens found: {len(doc_tokens)}")
 
         doc_records = self.extract_and_download_documents(doc_tokens, app_no)
