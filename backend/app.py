@@ -22,7 +22,11 @@ from backend.database import (
     save_trademark_records, verify_user, create_user,
     add_activity_log, get_activity_logs, clear_activity_logs,
     update_scraper_status_db, get_scraper_status_db,
+    get_all_users_admin, update_user_admin, delete_user_admin,
+    get_user_scrape_quota_info, get_active_auth_config, set_active_auth_config,
+    get_system_stats_admin,
 )
+from backend.auth_handler import test_gmail_imap_connection
 from backend.trademark_scraper import TrademarkScraper
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -134,6 +138,18 @@ def login_required(f):
     return decorated
 
 
+def admin_required(f):
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        if "user" not in session:
+            return jsonify({"success": False, "message": "Authentication required."}), 401
+        user = session.get("user", {})
+        if not user.get("is_admin"):
+            return jsonify({"success": False, "message": "Admin privileges required."}), 403
+        return f(*args, **kwargs)
+    return decorated
+
+
 def get_current_username():
     user = session.get("user")
     if user:
@@ -154,6 +170,8 @@ def auth_login():
     user = verify_user(username, password)
     if not user:
         return jsonify({"success": False, "message": "Invalid username or password."}), 401
+    if isinstance(user, dict) and user.get("error"):
+        return jsonify({"success": False, "message": user.get("message", "Login failed.")}), 403
 
     session["user"] = user
     return jsonify({"success": True, "user": user})
@@ -170,23 +188,32 @@ def auth_me():
     user = session.get("user")
     if not user:
         return jsonify({"authenticated": False}), 401
-    return jsonify({"authenticated": True, "user": user})
+    username = user.get("username", "")
+    quota = get_user_scrape_quota_info(username)
+    user["is_admin"] = quota.get("is_admin", user.get("is_admin", False))
+    user["scrape_limit"] = quota.get("limit", 100)
+    user["used_quota"] = quota.get("used", 0)
+    user["is_unlimited"] = quota.get("is_unlimited", False)
+    session["user"] = user
+    return jsonify({"authenticated": True, "user": user, "quota": quota})
 
 
 @app.route("/api/auth/register", methods=["POST"])
-@login_required
+@admin_required
 def auth_register():
     data = request.json or {}
     username = data.get("username", "").strip()
     password = data.get("password", "")
     full_name = data.get("full_name", "").strip()
+    scrape_limit = int(data.get("scrape_limit", 100))
+    is_admin = bool(data.get("is_admin", False))
 
     if not username or not password:
         return jsonify({"success": False, "message": "Username and password are required."}), 400
     if len(password) < 4:
         return jsonify({"success": False, "message": "Password must be at least 4 characters."}), 400
 
-    user = create_user(username, password, full_name)
+    user = create_user(username, password, full_name, scrape_limit=scrape_limit, is_admin=is_admin)
     if not user:
         return jsonify({"success": False, "message": "Username already taken."}), 409
 
@@ -320,6 +347,12 @@ def run_scraping_worker(generation=None, username: str = ""):
         app_no = str(row["trademark Numbers"]).strip()
 
         if row.get("status") != "Done":
+            # Check scrape quota before processing
+            quota = get_user_scrape_quota_info(username)
+            if not quota.get("can_scrape", True):
+                log_message(f"[WARNING] 🛑 Scrape quota limit reached ({quota['used']}/{quota['limit']}). Stopping worker.", username=username)
+                break
+
             with scraper_lock:
                 scraper_state["current_app"] = app_no
                 update_scraper_status_db(username, is_running=True, current_app=app_no)
@@ -464,6 +497,13 @@ def scrape_single():
     numbers_raw = data.get("numbers", "")
     username = get_current_username()
 
+    quota = get_user_scrape_quota_info(username)
+    if not quota.get("can_scrape", True):
+        return jsonify({
+            "success": False,
+            "message": f"Scrape quota limit reached! You have extracted {quota['used']}/{quota['limit']} applications permitted for your account. Please contact administrator to increase your quota."
+        }), 403
+
     # Parse numbers from string/list
     if isinstance(numbers_raw, str):
         numbers = [n.strip() for n in re.split(r'[\s,\n]+', numbers_raw) if n.strip()]
@@ -508,6 +548,12 @@ def upload_file():
         return jsonify({"success": False, "message": "Invalid file format. Please upload an .xlsx file."}), 400
 
     username = get_current_username()
+    quota = get_user_scrape_quota_info(username)
+    if not quota.get("can_scrape", True):
+        return jsonify({
+            "success": False,
+            "message": f"Scrape quota limit reached! You have extracted {quota['used']}/{quota['limit']} applications permitted for your account. Please contact administrator to increase your quota."
+        }), 403
 
     try:
         uploaded_df = pd.read_excel(file)
@@ -561,6 +607,13 @@ def upload_file():
 @login_required
 def start_scraping():
     username = get_current_username()
+    quota = get_user_scrape_quota_info(username)
+    if not quota.get("can_scrape", True):
+        return jsonify({
+            "success": False,
+            "message": f"Scrape quota limit reached! You have extracted {quota['used']}/{quota['limit']} applications permitted for your account."
+        }), 403
+
     if not start_worker_if_idle(username):
         return jsonify({"success": False, "message": "Scraper is already running."})
     return jsonify({"success": True, "message": "Scraping started."})
@@ -795,6 +848,151 @@ def get_app_logs(app_no):
             f"[{now_time}] Successfully extracted details for #{app_no}."
         ]
     return jsonify({"app_no": app_no, "logs": logs})
+
+
+# ---- Admin Management API Endpoints ----
+
+@app.route("/api/admin/stats", methods=["GET"])
+@admin_required
+def admin_stats():
+    stats = get_system_stats_admin()
+    return jsonify({"success": True, "stats": stats})
+
+
+@app.route("/api/admin/users", methods=["GET"])
+@admin_required
+def admin_get_users():
+    users = get_all_users_admin()
+    return jsonify({"success": True, "users": users})
+
+
+@app.route("/api/admin/users", methods=["POST"])
+@admin_required
+def admin_create_user():
+    data = request.json or {}
+    username = str(data.get("username", "")).strip()
+    password = str(data.get("password", "")).strip()
+    full_name = str(data.get("full_name", "")).strip()
+    scrape_limit = int(data.get("scrape_limit", 100))
+    is_admin = bool(data.get("is_admin", False))
+
+    if not username or not password:
+        return jsonify({"success": False, "message": "Username and password are required."}), 400
+    if len(password) < 4:
+        return jsonify({"success": False, "message": "Password must be at least 4 characters long."}), 400
+
+    new_user = create_user(
+        username=username,
+        password=password,
+        full_name=full_name or username,
+        scrape_limit=scrape_limit,
+        is_admin=is_admin
+    )
+    if not new_user:
+        return jsonify({"success": False, "message": f"Username '{username}' already exists."}), 409
+
+    return jsonify({"success": True, "message": f"User '{username}' created successfully.", "user": new_user})
+
+
+@app.route("/api/admin/users/<int:user_id>", methods=["PUT"])
+@admin_required
+def admin_update_user(user_id: int):
+    data = request.json or {}
+    full_name = data.get("full_name")
+    password = data.get("password")
+    scrape_limit = data.get("scrape_limit")
+    is_active = data.get("is_active")
+    is_admin = data.get("is_admin")
+
+    updated = update_user_admin(
+        user_id=user_id,
+        full_name=full_name,
+        password=password,
+        scrape_limit=scrape_limit,
+        is_active=is_active,
+        is_admin=is_admin
+    )
+    if not updated:
+        return jsonify({"success": False, "message": "User not found."}), 404
+
+    return jsonify({"success": True, "message": "User updated successfully.", "user": updated})
+
+
+@app.route("/api/admin/users/<int:user_id>", methods=["DELETE"])
+@admin_required
+def admin_delete_user(user_id: int):
+    current_u = session.get("user", {})
+    if current_u.get("id") == user_id:
+        return jsonify({"success": False, "message": "Cannot delete your own active admin account."}), 400
+
+    success = delete_user_admin(user_id)
+    if not success:
+        return jsonify({"success": False, "message": "User not found."}), 404
+
+    return jsonify({"success": True, "message": "User and their associated records deleted successfully."})
+
+
+@app.route("/api/admin/auth-config", methods=["GET"])
+@admin_required
+def admin_get_auth_config():
+    config = get_active_auth_config()
+    raw_pass = config.get("app_password", "")
+    masked_pass = f"•••• •••• •••• {raw_pass[-4:]}" if len(raw_pass) >= 4 else "••••••••"
+    safe_config = {
+        "email": config.get("email", ""),
+        "mobile": config.get("mobile", ""),
+        "app_password_masked": masked_pass,
+        "is_custom": config.get("is_custom", False),
+        "updated_at": config.get("updated_at"),
+        "updated_by": config.get("updated_by", "")
+    }
+    return jsonify({"success": True, "config": safe_config})
+
+
+@app.route("/api/admin/auth-config", methods=["POST"])
+@admin_required
+def admin_save_auth_config():
+    data = request.json or {}
+    email = str(data.get("email", "")).strip()
+    app_password = str(data.get("app_password", "")).strip()
+    mobile = str(data.get("mobile", "")).strip()
+    username = get_current_username()
+
+    if not email or "@" not in email:
+        return jsonify({"success": False, "message": "Valid Gmail address is required."}), 400
+    if not app_password:
+        return jsonify({"success": False, "message": "Gmail App Password is required."}), 400
+
+    saved = set_active_auth_config(email=email, app_password=app_password, mobile=mobile, updated_by=username)
+    return jsonify({
+        "success": True,
+        "message": f"Gmail OTP configuration for '{email}' saved and activated!",
+        "config": {
+            "email": saved["email"],
+            "mobile": saved["mobile"],
+            "is_custom": saved["is_custom"],
+            "updated_at": saved["updated_at"],
+            "updated_by": saved["updated_by"]
+        }
+    })
+
+
+@app.route("/api/admin/auth-config/test", methods=["POST"])
+@admin_required
+def admin_test_auth_config():
+    data = request.json or {}
+    email = str(data.get("email", "")).strip()
+    app_password = str(data.get("app_password", "")).strip()
+
+    if not email or "@" not in email:
+        return jsonify({"success": False, "message": "Valid Gmail address is required."}), 400
+    if not app_password:
+        current = get_active_auth_config()
+        if current.get("email") == email:
+            app_password = current.get("app_password")
+
+    ok, msg = test_gmail_imap_connection(email, app_password)
+    return jsonify({"success": ok, "message": msg})
 
 
 # Serve React static assets

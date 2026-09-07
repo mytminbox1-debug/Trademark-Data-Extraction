@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import AdminDashboard from './AdminDashboard'
 
 const emptyStatus = { is_running: false, current_app: '', total: 0, completed: 0, pending: 0, pdf_count: 0, logs: [] }
 
@@ -6,6 +7,7 @@ function App() {
   const [user, setUser] = useState(null)
   const [authLoading, setAuthLoading] = useState(true)
   const [loginError, setLoginError] = useState('')
+  const [viewMode, setViewMode] = useState('scraper') // 'scraper' | 'admin'
 
   // Check if user is already authenticated
   useEffect(() => {
@@ -40,6 +42,7 @@ function App() {
   async function handleLogout() {
     await fetch('/api/auth/logout', { method: 'POST' })
     setUser(null)
+    setViewMode('scraper')
   }
 
   if (authLoading) {
@@ -50,7 +53,11 @@ function App() {
     return <LoginPage onLogin={handleLogin} error={loginError} />
   }
 
-  return <Dashboard user={user} onLogout={handleLogout} />
+  if (viewMode === 'admin' && user.is_admin) {
+    return <AdminDashboard currentUser={user} onBack={() => setViewMode('scraper')} />
+  }
+
+  return <Dashboard user={user} onLogout={handleLogout} onOpenAdmin={() => setViewMode('admin')} />
 }
 
 // ---- Login Page ----
@@ -137,8 +144,7 @@ function LoginPage({ onLogin, error }) {
 
 
 // ---- Dashboard ----
-
-function Dashboard({ user, onLogout }) {
+function Dashboard({ user, onLogout, onOpenAdmin }) {
   const [status, setStatus] = useState(emptyStatus)
   const [results, setResults] = useState([])
   const [mode, setMode] = useState('single')
@@ -189,7 +195,12 @@ function Dashboard({ user, onLogout }) {
 
   async function submitNumbers() {
     if (!numbers.trim()) return startScraping()
-    await fetch('/api/scrape/single', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ numbers }) })
+    const res = await fetch('/api/scrape/single', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ numbers }) })
+    const data = await res.json()
+    if (!res.ok) {
+      window.alert(data.message || 'Scrape request failed.')
+      return
+    }
     setNumbers('')
     await refreshStatus()
     await refreshResults()
@@ -200,13 +211,25 @@ function Dashboard({ user, onLogout }) {
     if (!file) return
     const formData = new FormData()
     formData.append('file', file)
-    await fetch('/api/scrape/upload', { method: 'POST', body: formData })
+    const res = await fetch('/api/scrape/upload', { method: 'POST', body: formData })
+    const data = await res.json()
+    if (!res.ok) {
+      window.alert(data.message || 'File upload failed.')
+      return
+    }
     event.target.value = ''
     await refreshStatus()
     await refreshResults()
   }
 
-  async function startScraping() { await fetch('/api/scrape/start', { method: 'POST' }); await refreshStatus() }
+  async function startScraping() {
+    const res = await fetch('/api/scrape/start', { method: 'POST' })
+    const data = await res.json()
+    if (!res.ok && data.message) {
+      window.alert(data.message)
+    }
+    await refreshStatus()
+  }
   async function stopScraping() { await fetch('/api/scrape/stop', { method: 'POST' }); await refreshStatus() }
   async function clearData() {
     if (!window.confirm('Are you sure you want to clear all data?')) return
@@ -259,7 +282,7 @@ function Dashboard({ user, onLogout }) {
       ? (onlySelected ? `Trade_Mark_Details_Selected_${targetApps.length}.xlsx` : 'Trade_Mark_Details.xlsx')
       : format === 'json'
       ? (onlySelected ? `Trade_Mark_Details_Selected_${targetApps.length}.json` : 'Trade_Mark_Details.json')
-      : (onlySelected ? `Trademark_PDFs_Selected_${targetApps.length}_apps.zip` : 'Trademark_PDFs_All.zip')
+      : (onlySelected ? `Trade_Mark_PDFs_Selected_${targetApps.length}.zip` : 'Trade_Mark_All_PDFs.zip')
 
     let confirmMsg = onlySelected
       ? `Export ${targetApps.length} selected record(s) to ${format.toUpperCase()}?`
@@ -274,27 +297,24 @@ function Dashboard({ user, onLogout }) {
     if (!window.confirm(confirmMsg)) return
 
     try {
-      let response
-      if (onlySelected) {
-        response = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ application_numbers: targetApps })
-        })
-      } else {
-        response = await fetch(endpoint)
-      }
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ application_numbers: targetApps })
+      })
 
       if (!response.ok) {
-        const error = await response.json().catch(() => ({}))
-        throw new Error(error.error || `Export failed (HTTP ${response.status}).`)
+        const errorData = await response.json().catch(() => ({}))
+        throw new Error(errorData.message || 'Export failed from server.')
       }
 
-      const disposition = response.headers.get('Content-Disposition')
+      const disposition = response.headers.get('content-disposition')
       let filename = defaultName
-      if (disposition && disposition.includes('filename=')) {
-        const match = disposition.match(/filename="?([^";]+)"?/)
-        if (match && match[1]) filename = match[1]
+      if (disposition && disposition.indexOf('filename=') !== -1) {
+        const matches = /filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/.exec(disposition)
+        if (matches != null && matches[1]) {
+          filename = matches[1].replace(/['"]/g, '')
+        }
       }
 
       const blob = await response.blob()
@@ -325,11 +345,23 @@ function Dashboard({ user, onLogout }) {
         <span className="status-indicator-dot" />
         <span>{status.is_running ? `Scraping #${status.current_app || 'Active'}` : 'System Idle'}</span>
       </div>
+
       <div className="user-badge" title={`Logged in as ${user.username}`}>
         <span className="user-avatar">{(user.full_name || user.username)[0].toUpperCase()}</span>
-        <span className="user-name">{user.full_name || user.username}</span>
+        <div className="user-info-text">
+          <span className="user-name">{user.full_name || user.username}</span>
+          <span className="user-quota-pill">
+            {user.is_admin ? '👑 Admin (Unlimited)' : `Quota: ${results.length}/${user.scrape_limit || 100}`}
+          </span>
+        </div>
+        {user.is_admin && (
+          <button className="btn-admin-portal-top" onClick={onOpenAdmin} title="Open Admin Control Panel">
+            ⚙ Admin Portal
+          </button>
+        )}
         <button className="logout-btn" onClick={onLogout} title="Sign Out">⏻</button>
       </div>
+
       <div className="top-actions">
         <button className="warning" onClick={clearData}>▣ Clear All Data</button>
         <button disabled={!results.length} onClick={() => exportData('excel')}>▤ Export Excel</button>

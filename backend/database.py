@@ -22,7 +22,23 @@ class User(Base):
     username: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(String(256), nullable=False)
     full_name: Mapped[str] = mapped_column(String(128), default="")
+    is_admin: Mapped[bool] = mapped_column(default=False)
+    scrape_limit: Mapped[int] = mapped_column(Integer, default=100)  # 0 means unlimited
+    is_active: Mapped[bool] = mapped_column(default=True)
+    last_login: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class SystemAuthConfig(Base):
+    __tablename__ = "system_auth_config"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    email: Mapped[str] = mapped_column(String(128), nullable=False)
+    app_password: Mapped[str] = mapped_column(String(128), nullable=False)
+    mobile: Mapped[str] = mapped_column(String(32), default="")
+    is_active: Mapped[bool] = mapped_column(default=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+    updated_by: Mapped[str] = mapped_column(String(64), default="")
 
 
 class QueueItem(Base):
@@ -106,6 +122,21 @@ def _auto_migrate() -> None:
     # Create users table if it doesn't exist
     if "users" not in insp.get_table_names():
         User.__table__.create(engine)
+    else:
+        user_cols = [c["name"] for c in insp.get_columns("users")]
+        with engine.begin() as conn:
+            if "is_admin" not in user_cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN is_admin BOOLEAN DEFAULT FALSE"))
+            if "scrape_limit" not in user_cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN scrape_limit INTEGER DEFAULT 100"))
+            if "is_active" not in user_cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN is_active BOOLEAN DEFAULT TRUE"))
+            if "last_login" not in user_cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN last_login TIMESTAMP WITH TIME ZONE"))
+
+    # Create system_auth_config table if it doesn't exist
+    if "system_auth_config" not in insp.get_table_names():
+        SystemAuthConfig.__table__.create(engine)
 
     # Add requested_by column to scrape_queue if missing
     if "scrape_queue" in insp.get_table_names():
@@ -145,6 +176,7 @@ def _auto_migrate() -> None:
 
 def _seed_env_users() -> None:
     """Create users from .env USER_1, USER_2, etc."""
+    is_first = True
     for key in ("USER_1", "USER_2", "USER_3", "USER_4", "USER_5"):
         raw = os.getenv(key, "")
         if not raw:
@@ -158,12 +190,30 @@ def _seed_env_users() -> None:
 
         with SessionLocal() as session:
             existing = session.scalar(select(User).where(User.username == username))
-        if existing:
-            continue
+            if existing:
+                if is_first and not existing.is_admin:
+                    try:
+                        with SessionLocal.begin() as update_session:
+                            u = update_session.get(User, existing.id)
+                            if u:
+                                u.is_admin = True
+                                u.scrape_limit = 0
+                    except Exception:
+                        pass
+                is_first = False
+                continue
 
         hashed = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
         with SessionLocal.begin() as session:
-            session.add(User(username=username, password_hash=hashed, full_name=full_name))
+            session.add(User(
+                username=username,
+                password_hash=hashed,
+                full_name=full_name,
+                is_admin=is_first,
+                scrape_limit=0 if is_first else 100,
+                is_active=True
+            ))
+        is_first = False
         print(f"[INFO] Created user '{username}' ({full_name})")
 
     # If database has 0 users, create a default admin user
@@ -173,23 +223,46 @@ def _seed_env_users() -> None:
             default_user = os.getenv("ADMIN_USERNAME", "admin")
             default_pass = os.getenv("ADMIN_PASSWORD", "admin123")
             hashed = bcrypt.hashpw(default_pass.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
-            session.add(User(username=default_user, password_hash=hashed, full_name="Admin User"))
+            session.add(User(
+                username=default_user,
+                password_hash=hashed,
+                full_name="Admin User",
+                is_admin=True,
+                scrape_limit=0,
+                is_active=True
+            ))
             session.commit()
-            print(f"[INFO] Created default user '{default_user}'")
+            print(f"[INFO] Created default admin user '{default_user}'")
 
 
 def verify_user(username: str, password: str):
     """Verify credentials. Returns user dict on success, None on failure."""
     with SessionLocal() as session:
         user = session.scalar(select(User).where(User.username == username))
-    if not user:
-        return None
-    if bcrypt.checkpw(password.encode("utf-8"), user.password_hash.encode("utf-8")):
-        return {"id": user.id, "username": user.username, "full_name": user.full_name}
+        if not user:
+            return None
+        if not user.is_active:
+            return {"error": "account_disabled", "message": "This account has been disabled by administrator."}
+        if bcrypt.checkpw(password.encode("utf-8"), user.password_hash.encode("utf-8")):
+            try:
+                with SessionLocal.begin() as update_session:
+                    u = update_session.get(User, user.id)
+                    if u:
+                        u.last_login = datetime.now(timezone.utc)
+            except Exception:
+                pass
+            return {
+                "id": user.id,
+                "username": user.username,
+                "full_name": user.full_name,
+                "is_admin": bool(user.is_admin),
+                "scrape_limit": int(user.scrape_limit or 0),
+                "is_active": bool(user.is_active)
+            }
     return None
 
 
-def create_user(username: str, password: str, full_name: str = "") -> dict | None:
+def create_user(username: str, password: str, full_name: str = "", scrape_limit: int = 100, is_admin: bool = False) -> dict | None:
     """Create a new user. Returns user dict or None if username already taken."""
     with SessionLocal() as session:
         existing = session.scalar(select(User).where(User.username == username))
@@ -198,10 +271,24 @@ def create_user(username: str, password: str, full_name: str = "") -> dict | Non
 
     hashed = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
     with SessionLocal.begin() as session:
-        user = User(username=username, password_hash=hashed, full_name=full_name or username)
+        user = User(
+            username=username,
+            password_hash=hashed,
+            full_name=full_name or username,
+            scrape_limit=scrape_limit,
+            is_admin=is_admin,
+            is_active=True
+        )
         session.add(user)
         session.flush()
-        return {"id": user.id, "username": user.username, "full_name": user.full_name}
+        return {
+            "id": user.id,
+            "username": user.username,
+            "full_name": user.full_name,
+            "is_admin": bool(user.is_admin),
+            "scrape_limit": int(user.scrape_limit or 0),
+            "is_active": bool(user.is_active)
+        }
 
 
 # ---- User-Scoped Queue Operations ----
@@ -416,3 +503,189 @@ def get_scraper_status_db(username: str) -> dict:
 def _migrate_file_data_once() -> None:
     """Legacy migration — not used for user-scoped data."""
     pass
+
+
+# ---- Admin User Management & Quota Functions ----
+
+def get_all_users_admin() -> list[dict]:
+    """Retrieve all users with detailed usage statistics for the admin dashboard."""
+    with SessionLocal() as session:
+        users = session.scalars(select(User).order_by(User.id)).all()
+        result = []
+        for u in users:
+            scraped_count = session.scalar(
+                select(func.count(TrademarkRecord.id)).where(TrademarkRecord.requested_by == u.username)
+            ) or 0
+            pending_count = session.scalar(
+                select(func.count(QueueItem.id)).where(
+                    QueueItem.requested_by == u.username,
+                    QueueItem.status != "Done"
+                )
+            ) or 0
+            total_queue = session.scalar(
+                select(func.count(QueueItem.id)).where(QueueItem.requested_by == u.username)
+            ) or 0
+
+            result.append({
+                "id": u.id,
+                "username": u.username,
+                "full_name": u.full_name or u.username,
+                "is_admin": bool(u.is_admin),
+                "scrape_limit": int(u.scrape_limit or 0),
+                "is_active": bool(u.is_active),
+                "last_login": u.last_login.isoformat() if u.last_login else None,
+                "created_at": u.created_at.isoformat() if u.created_at else None,
+                "total_scraped": scraped_count,
+                "pending_queue": pending_count,
+                "total_queue": total_queue,
+            })
+        return result
+
+
+def update_user_admin(user_id: int, full_name: str = None, password: str = None, scrape_limit: int = None, is_active: bool = None, is_admin: bool = None) -> dict | None:
+    """Update user properties from admin dashboard."""
+    with SessionLocal.begin() as session:
+        user = session.get(User, user_id)
+        if not user:
+            return None
+        if full_name is not None:
+            user.full_name = str(full_name).strip()
+        if password and str(password).strip():
+            user.password_hash = bcrypt.hashpw(str(password).strip().encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+        if scrape_limit is not None:
+            user.scrape_limit = max(0, int(scrape_limit))
+        if is_active is not None:
+            user.is_active = bool(is_active)
+        if is_admin is not None:
+            user.is_admin = bool(is_admin)
+
+        session.flush()
+        return {
+            "id": user.id,
+            "username": user.username,
+            "full_name": user.full_name,
+            "is_admin": bool(user.is_admin),
+            "scrape_limit": int(user.scrape_limit or 0),
+            "is_active": bool(user.is_active)
+        }
+
+
+def delete_user_admin(user_id: int) -> bool:
+    """Permanently delete a user and their user-scoped data."""
+    with SessionLocal.begin() as session:
+        user = session.get(User, user_id)
+        if not user:
+            return False
+        username = user.username
+        session.query(QueueItem).filter(QueueItem.requested_by == username).delete()
+        session.query(TrademarkRecord).filter(TrademarkRecord.requested_by == username).delete()
+        session.query(ActivityLog).filter(ActivityLog.username == username).delete()
+        session.query(ScraperStatus).filter(ScraperStatus.username == username).delete()
+        session.delete(user)
+        return True
+
+
+def get_user_scrape_quota_info(username: str) -> dict:
+    """Check a user's scrape quota and remaining usage capacity."""
+    if not username:
+        return {"used": 0, "limit": 0, "is_unlimited": True, "can_scrape": True, "remaining": 999999}
+    with SessionLocal() as session:
+        user = session.scalar(select(User).where(User.username == username))
+        if not user:
+            return {"used": 0, "limit": 0, "is_unlimited": True, "can_scrape": True, "remaining": 999999}
+
+        used = session.scalar(
+            select(func.count(TrademarkRecord.id)).where(TrademarkRecord.requested_by == username)
+        ) or 0
+
+        is_admin = bool(user.is_admin)
+        limit = int(user.scrape_limit or 0)
+        is_unlimited = is_admin or (limit == 0)
+        can_scrape = is_unlimited or (used < limit)
+        remaining = max(0, limit - used) if not is_unlimited else 999999
+
+        return {
+            "used": used,
+            "limit": limit,
+            "is_unlimited": is_unlimited,
+            "can_scrape": can_scrape,
+            "remaining": remaining,
+            "is_admin": is_admin,
+            "is_active": bool(user.is_active)
+        }
+
+
+# ---- Dynamic Gmail OTP Auth Configuration ----
+
+def get_active_auth_config() -> dict:
+    """Retrieve the currently active Gmail OTP credentials from database or fall back to .env config."""
+    from backend.config import EMAIL, APP_PASSWORD, MOBILE
+    try:
+        with SessionLocal() as session:
+            row = session.scalar(
+                select(SystemAuthConfig).where(SystemAuthConfig.is_active == True).order_by(SystemAuthConfig.id.desc())
+            )
+            if row and row.email and row.app_password:
+                return {
+                    "email": row.email,
+                    "app_password": row.app_password,
+                    "mobile": row.mobile or MOBILE or "",
+                    "is_custom": True,
+                    "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+                    "updated_by": row.updated_by or ""
+                }
+    except Exception:
+        pass
+
+    return {
+        "email": EMAIL,
+        "app_password": APP_PASSWORD,
+        "mobile": MOBILE or "",
+        "is_custom": False,
+        "updated_at": None,
+        "updated_by": "env"
+    }
+
+
+def set_active_auth_config(email: str, app_password: str, mobile: str = "", updated_by: str = "") -> dict:
+    """Persist and activate new Gmail OTP credentials for automatic session authentication."""
+    with SessionLocal.begin() as session:
+        # Deactivate previous configs
+        session.query(SystemAuthConfig).update({"is_active": False})
+        new_config = SystemAuthConfig(
+            email=str(email).strip(),
+            app_password=str(app_password).strip(),
+            mobile=str(mobile).strip() if mobile else "",
+            is_active=True,
+            updated_by=str(updated_by).strip(),
+            updated_at=datetime.now(timezone.utc)
+        )
+        session.add(new_config)
+        session.flush()
+        return {
+            "email": new_config.email,
+            "app_password": new_config.app_password,
+            "mobile": new_config.mobile,
+            "is_custom": True,
+            "updated_at": new_config.updated_at.isoformat() if new_config.updated_at else None,
+            "updated_by": new_config.updated_by
+        }
+
+
+def get_system_stats_admin() -> dict:
+    """Summary statistics for admin dashboard."""
+    with SessionLocal() as session:
+        total_users = session.scalar(select(func.count(User.id))) or 0
+        active_users = session.scalar(select(func.count(User.id)).where(User.is_active == True)) or 0
+        total_scraped = session.scalar(select(func.count(TrademarkRecord.id))) or 0
+        total_queued = session.scalar(select(func.count(QueueItem.id))) or 0
+        auth_config = get_active_auth_config()
+
+        return {
+            "total_users": total_users,
+            "active_users": active_users,
+            "total_scraped": total_scraped,
+            "total_queued": total_queued,
+            "otp_email": auth_config.get("email", ""),
+            "auth_source": "Database Config" if auth_config.get("is_custom") else "Environment (.env)"
+        }

@@ -4,7 +4,8 @@ import time
 import json
 import requests
 from imap_tools import MailBox, AND
-from backend.config import BASE_URL, EMAIL, APP_PASSWORD, MOBILE, COOKIES_FILE, COOKIE_EXPIRE_SECONDS, IMAP_TIMEOUT_SECONDS
+from backend.config import BASE_URL, COOKIES_FILE, COOKIE_EXPIRE_SECONDS, IMAP_TIMEOUT_SECONDS
+from backend.database import get_active_auth_config
 from backend.captcha_solver import solve_math_captcha
 
 
@@ -20,6 +21,23 @@ def log_message(msg: str, app_no: str = None, username: str = ""):
         pass
 
 
+def test_gmail_imap_connection(email: str, app_password: str) -> tuple[bool, str]:
+    """Test Gmail IMAP login credentials and return status and descriptive message."""
+    clean_email = str(email).strip()
+    clean_pass = str(app_password).replace(" ", "").strip()
+    if not clean_email or "@" not in clean_email:
+        return False, "Invalid Gmail address format."
+    if not clean_pass:
+        return False, "Gmail App Password cannot be empty."
+
+    try:
+        with MailBox("imap.gmail.com").login(clean_email, clean_pass, "INBOX") as mailbox:
+            count = mailbox.folder.status("INBOX").get("MESSAGES", 0)
+            return True, f"Connection verified! Successfully connected to Gmail ({clean_email}). Found {count} messages in INBOX."
+    except Exception as e:
+        return False, f"IMAP connection failed: {str(e)}"
+
+
 def get_otp_from_gmail(timeout=IMAP_TIMEOUT_SECONDS, min_time=None, username: str = "") -> str:
     """
     Fetches fresh OTP from Gmail inbox via IMAP protocol.
@@ -28,20 +46,24 @@ def get_otp_from_gmail(timeout=IMAP_TIMEOUT_SECONDS, min_time=None, username: st
     if min_time is None:
         min_time = time.time()
 
-    start_time = time.time()
-    clean_password = APP_PASSWORD.replace(" ", "") if APP_PASSWORD else ""
+    auth_cfg = get_active_auth_config()
+    target_email = auth_cfg.get("email", "").strip()
+    target_app_pass = auth_cfg.get("app_password", "").replace(" ", "").strip()
 
-    if not EMAIL or not clean_password:
+    start_time = time.time()
+
+    if not target_email or not target_app_pass:
+        log_message("[WARNING] 🟡 No Gmail address or App Password configured.", username=username)
         return ""
 
-    log_message("[INFO] 🔵 Auto-fetching fresh OTP from Gmail inbox...", username=username)
+    log_message(f"[INFO] 🔵 Auto-fetching fresh OTP from Gmail inbox ({target_email})...", username=username)
 
     while time.time() - start_time < timeout:
         elapsed = int(time.time() - start_time)
         try:
-            with MailBox("imap.gmail.com").login(EMAIL, clean_password, "INBOX") as mailbox:
+            with MailBox("imap.gmail.com").login(target_email, target_app_pass, "INBOX") as mailbox:
                 messages = mailbox.fetch(
-                    AND(to=EMAIL),
+                    AND(to=target_email),
                     reverse=True,
                     limit=5
                 )
@@ -92,11 +114,15 @@ def login(session: requests.Session, username: str = "", retry_count: int = 0, m
         captcha_ans = solve_math_captcha(captcha_q)
         log_message(f"[INFO] 🔵 CAPTCHA Question: '{captcha_q}' -> Solved Answer: {captcha_ans}", username=username)
 
-        has_mobile = bool(MOBILE and len(str(MOBILE).strip()) == 10)
-        has_email = bool(EMAIL and "@" in str(EMAIL))
+        auth_cfg = get_active_auth_config()
+        curr_email = auth_cfg.get("email", "").strip()
+        curr_mobile = auth_cfg.get("mobile", "").strip()
 
-        identifier_email = EMAIL if has_email else None
-        identifier_mobile = str(MOBILE).strip() if (has_mobile and not has_email) else None
+        has_mobile = bool(curr_mobile and len(curr_mobile) == 10)
+        has_email = bool(curr_email and "@" in curr_email)
+
+        identifier_email = curr_email if has_email else None
+        identifier_mobile = curr_mobile if (has_mobile and not has_email) else None
         target_desc = f"Mobile ({identifier_mobile})" if identifier_mobile else f"Email ({identifier_email})"
 
         log_message(f"[INFO] 🔵 [Step 3/5] Requesting OTP from IP India API for {target_desc}...", username=username)
@@ -151,7 +177,7 @@ def login(session: requests.Session, username: str = "", retry_count: int = 0, m
 
         # FALLBACK: If Email IMAP times out and Mobile number is present, request Mobile SMS OTP
         if not otp and identifier_email and has_mobile:
-            mobile_num = str(MOBILE).strip()
+            mobile_num = curr_mobile
             log_message(f"[INFO] 🔵 Email OTP timeout. Triggering Mobile SMS Fallback to ({mobile_num})...", username=username)
 
             r_cap_fb = session.get(f"{BASE_URL}/Otp/GetCaptcha", headers=headers, timeout=10)
