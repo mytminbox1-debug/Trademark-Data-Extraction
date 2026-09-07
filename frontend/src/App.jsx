@@ -466,16 +466,19 @@ function Dashboard({ user, onLogout }) {
                     title="Select / Deselect All"
                   />
                 </th>
-                <th style={{ width: '105px' }}>App No.</th>
-                <th>Applicant &amp; Trademark Details</th>
-                <th style={{ width: '105px' }}>Status</th>
-                <th style={{ width: '155px' }}>PDF Documents</th>
-                <th style={{ width: '80px', textAlign: 'center' }}>Action</th>
+                <th style={{ width: '115px' }}>App No. &amp; Date</th>
+                <th style={{ width: '150px' }}>Trademark (Word Mark)</th>
+                <th style={{ width: '75px', textAlign: 'center' }}>Class</th>
+                <th style={{ width: '210px' }}>Applicant / Proprietor</th>
+                <th>Goods &amp; Services</th>
+                <th style={{ width: '110px' }}>Status</th>
+                <th style={{ width: '160px' }}>PDF Documents</th>
+                <th style={{ width: '65px', textAlign: 'center' }}>Action</th>
               </tr>
             </thead>
             <tbody>
               {!filtered.length ? (
-                <tr><td colSpan={6} className="empty">No matching trademark records found.</td></tr>
+                <tr><td colSpan={9} className="empty">No matching trademark records found.</td></tr>
               ) : (
                 filtered.map((item) => {
                   const appNo = String(item['Application Number'] || '')
@@ -540,12 +543,13 @@ function Metric({ label, value, tone, icon }) {
 
 function ResultRow({ item, onOpen, isSelected, onToggleSelect }) {
   const appNo = String(item['Application Number'] || '')
-  const applicant = item['Applicant Name'] || '-'
-  const status = item['status'] || '-'
+  const applicant = item['Applicant Name'] || item['Proprietor Name'] || '-'
+  const status = item['status'] || item['Status'] || '-'
   const cls = item['Class'] || '-'
-  const tm = item['TM Applied For'] || ''
-  const filingDate = item['Filing Date'] || ''
-  const hasPdfs = Array.isArray(item['Document Info']) && item['Document Info'].length > 0
+  const tm = item['TM Applied For'] || item['Word Mark'] || item['Trade Mark'] || '-'
+  const filingDate = item['Filing Date'] || item['Date of Application'] || ''
+  const goods = item['Goods & Service Detail'] || item['Goods/Services Description'] || item['Goods and Services Details'] || item['Description'] || ''
+  const tmType = item['TM Type'] || ''
 
   return (
     <tr style={{ background: isSelected ? '#eef5ff' : 'transparent' }}>
@@ -557,18 +561,34 @@ function ResultRow({ item, onOpen, isSelected, onToggleSelect }) {
         />
       </td>
       <td>
-        <span className="app-number" onClick={onOpen} title="Click to view full modal details">
-          #{appNo}
-        </span>
+        <div className="app-no-col">
+          <span className="app-number" onClick={onOpen} title="Click to view full modal details">
+            #{appNo}
+          </span>
+          {filingDate && <span className="app-date">📅 {filingDate}</span>}
+        </div>
+      </td>
+      <td>
+        <div className="tm-col">
+          <strong className="tm-name" title={tm}>{tm}</strong>
+          {tmType && <span className="tm-type-badge">{tmType}</span>}
+        </div>
+      </td>
+      <td style={{ textAlign: 'center' }}>
+        <span className="class-badge">Class {cls}</span>
       </td>
       <td>
         <div className="applicant-col">
-          <span className="applicant-name">{applicant}</span>
-          <div className="sub-detail-text">
-            {cls !== '-' && <span className="sub-detail-badge">Class {cls}</span>}
-            {tm && <span>• TM: <strong>{tm}</strong></span>}
-            {filingDate && <span>• {filingDate}</span>}
-          </div>
+          <span className="applicant-name" title={applicant}>{applicant}</span>
+        </div>
+      </td>
+      <td>
+        <div className="goods-col" title={goods || 'No goods & services description'}>
+          {goods ? (
+            <p className="goods-text">{goods}</p>
+          ) : (
+            <span className="goods-placeholder">-</span>
+          )}
         </div>
       </td>
       <td>

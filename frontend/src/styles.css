@@ -183,7 +183,7 @@ body {
 .table-scroll { overflow-x: hidden; overflow-y: auto; border: 1px solid #cbd8e6; border-radius: 9px; }
 table { border-collapse: collapse; width: 100%; table-layout: auto; font-size: 12px; }
 th { background: #092441; color: #fff; text-align: left; padding: 12px 10px; position: sticky; top: 0; z-index: 2; letter-spacing: .01em; font-size: 12px; }
-td { padding: 9px 10px; border-bottom: 1px solid #e7edf3; white-space: normal; vertical-align: middle; }
+td { padding: 10px 10px; border-bottom: 1px solid #e7edf3; white-space: normal; vertical-align: middle; }
 tbody tr { transition: background-color .15s; }
 tbody tr:hover { background: #eef6ff; }
 tr:last-child td { border: 0; }
@@ -191,23 +191,33 @@ tr:last-child td { border: 0; }
 .th-checkbox, .td-checkbox { width: 36px !important; text-align: center !important; padding: 6px !important; }
 .th-checkbox input, .td-checkbox input { width: 16px; height: 16px; cursor: pointer; accent-color: #2869e5; vertical-align: middle; }
 
-.app-number { color: #2869e5; font-weight: 700; cursor: pointer; }
+.app-no-col { display: flex; flex-direction: column; gap: 3px; }
+.app-number { color: #2869e5; font-weight: 700; cursor: pointer; font-size: 13px; }
 .app-number:hover { text-decoration: underline; }
+.app-date { font-size: 11px; color: #64748b; white-space: nowrap; }
+
+.tm-col { display: flex; flex-direction: column; gap: 3px; }
+.tm-name { font-weight: 700; color: #0f172a; font-size: 13px; line-height: 1.3; }
+.tm-type-badge { font-size: 10px; background: #f1f5f9; border: 1px solid #e2e8f0; color: #475569; padding: 1px 5px; border-radius: 4px; display: inline-block; align-self: flex-start; }
+
+.class-badge { display: inline-block; background: #edf4ff; color: #1d4ed8; border: 1px solid #bfdbfe; border-radius: 6px; padding: 3px 8px; font-weight: 700; font-size: 11.5px; white-space: nowrap; }
 
 .applicant-col { display: flex; flex-direction: column; gap: 2px; }
-.applicant-name { font-weight: 600; color: #1e293b; line-height: 1.3; }
-.sub-detail-text { font-size: 11px; color: #64748b; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.sub-detail-badge { background: #f1f5f9; border: 1px solid #e2e8f0; color: #475569; padding: 1px 5px; border-radius: 4px; font-weight: 500; font-size: 10px; }
+.applicant-name { font-weight: 600; color: #1e293b; line-height: 1.35; font-size: 12px; }
+
+.goods-col { min-width: 170px; }
+.goods-text { margin: 0; font-size: 11.5px; color: #475569; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.goods-placeholder { color: #94a3b8; font-size: 12px; }
 
 .status-pill { display: inline-block; padding: 4px 8px; border-radius: 10px; background: #eafbf5; color: #008c68; border: 1px solid #b7efd9; font-size: 11px; font-weight: 600; white-space: nowrap; }
-.pdf-docs-wrap { display: flex; flex-direction: column; gap: 3px; max-width: 155px; }
-.pdf-link { display: inline-flex; align-items: center; gap: 4px; color: #ed5158; background: #fff1f2; border: 1px solid #ffc9cd; border-radius: 6px; padding: 3px 6px; text-decoration: none; font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 140px; }
+.pdf-docs-wrap { display: flex; flex-direction: column; gap: 3px; max-width: 160px; }
+.pdf-link { display: inline-flex; align-items: center; gap: 4px; color: #dc2626; background: #fff1f2; border: 1px solid #fecaca; border-radius: 6px; padding: 3px 6px; text-decoration: none; font-size: 10.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 155px; }
+.pdf-link:hover { background: #fee2e2; border-color: #fca5a5; }
 .pdf-more { color: #58718b; font-size: 10px; margin-top: 1px; }
 
 .action-cell { display: flex; align-items: center; justify-content: center; gap: 4px; }
-.view-button { border: 1px solid #c7dcff; background: #eef5ff; color: #2869e5; border-radius: 6px; padding: 5px 8px; cursor: pointer; font-size: 13px; line-height: 1; }
-.zip-button { color: #e22d35; cursor: pointer; background: #fff1f2; border: 1px solid #ffc9cd; border-radius: 6px; padding: 4px 7px; font-size: 11px; font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; transition: all .15s; }
-.zip-button:hover { color: #c81e2b; background: #ffe4e6; transform: scale(1.06); }
+.view-button { border: 1px solid #c7dcff; background: #eef5ff; color: #2869e5; border-radius: 6px; padding: 5px 8px; cursor: pointer; font-size: 13px; line-height: 1; transition: all .15s; }
+.view-button:hover { background: #dbeafe; border-color: #93c5fd; }
 .empty { text-align: center; height: 160px; color: #74879d; }
 
 /* ---- Modal Details & Full Terminal ---- */
