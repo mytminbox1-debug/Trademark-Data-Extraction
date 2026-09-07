@@ -57,6 +57,18 @@ SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 
 
 def init_db() -> None:
+    global engine, SessionLocal
+    if not DATABASE_URL.startswith("sqlite"):
+        try:
+            with engine.connect() as conn:
+                pass
+        except Exception as e:
+            print(f"[WARN] Database connection failed ({e}). Falling back to local SQLite database.")
+            from backend.config import PROJECT_ROOT
+            sqlite_url = f"sqlite:///{os.path.join(PROJECT_ROOT, 'trademark.db')}"
+            engine = create_engine(sqlite_url, connect_args={"check_same_thread": False})
+            SessionLocal.configure(bind=engine)
+
     Base.metadata.create_all(engine)
     try:
         _auto_migrate()
