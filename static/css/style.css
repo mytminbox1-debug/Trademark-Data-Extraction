@@ -805,25 +805,100 @@ body {
     text-decoration: underline;
 }
 
-.btn-action-eye {
+.btn-action-eye, .btn-action-zip {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 34px;
-    height: 34px;
+    width: 32px;
+    height: 32px;
     background: #eff6ff;
     color: #1d4ed8;
     border: 1px solid #bfdbfe;
     border-radius: 8px;
-    font-size: 15px;
+    font-size: 14px;
     cursor: pointer;
+    text-decoration: none;
     transition: all 0.15s ease;
+    margin: 0 2px;
 }
 .btn-action-eye:hover {
     background: var(--ip-navy);
     color: #ffffff;
     border-color: var(--ip-navy);
     box-shadow: 0 2px 6px rgba(12, 35, 64, 0.25);
+}
+.btn-action-zip {
+    background: #fef2f2;
+    color: #dc2626;
+    border-color: #fecaca;
+}
+.btn-action-zip:hover {
+    background: #dc2626;
+    color: #ffffff;
+    border-color: #dc2626;
+    box-shadow: 0 2px 6px rgba(220, 38, 38, 0.25);
+}
+
+/* SELECTION ACTION BAR */
+.selection-action-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: #1e293b;
+    color: #f8fafc;
+    padding: 10px 18px;
+    border-radius: 10px;
+    margin-bottom: 14px;
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.25);
+    animation: slideDown 0.2s ease;
+}
+
+@keyframes slideDown {
+    from { opacity: 0; transform: translateY(-8px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+.selection-info {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.selection-info i {
+    color: #34d399;
+    font-size: 16px;
+}
+
+.selection-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.btn-sm {
+    padding: 5px 12px;
+    font-size: 12px;
+    border-radius: 6px;
+}
+
+.btn-danger-pill {
+    background: #e11d48;
+    color: #ffffff;
+    border: 1px solid #be123c;
+}
+.btn-danger-pill:hover {
+    background: #be123c;
+    color: #ffffff;
+}
+
+.row-checkbox, #selectAllCheckbox, #selectAllHeader {
+    width: 16px;
+    height: 16px;
+    cursor: pointer;
+    accent-color: var(--ip-blue);
 }
 
 .tag-status {

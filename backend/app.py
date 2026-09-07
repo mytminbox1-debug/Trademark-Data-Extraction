@@ -4,6 +4,7 @@ import re
 import json
 import time
 import random
+import zipfile
 from io import BytesIO
 import threading
 from functools import wraps
@@ -517,7 +518,48 @@ def download_pdf(app_no, filename):
     return send_from_directory(doc_dir, filename, as_attachment=False)
 
 
-@app.route("/api/export/excel")
+@app.route("/api/download/pdf-zip/<app_no>")
+@login_required
+def download_single_app_pdf_zip(app_no):
+    """Downloads all PDFs for a specific application inside a structured ZIP."""
+    username = get_current_username()
+    app_doc_dir = os.path.join(DATA_DIR, str(app_no), "documents")
+    if not os.path.exists(app_doc_dir):
+        return jsonify({"error": f"No document folder found for application #{app_no}."}), 404
+
+    pdf_files = [f for f in os.listdir(app_doc_dir) if f.lower().endswith(".pdf")]
+    if not pdf_files:
+        return jsonify({"error": f"No PDF documents available for #{app_no}."}), 404
+
+    stream = BytesIO()
+    with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as zip_file:
+        for fname in pdf_files:
+            file_path = os.path.join(app_doc_dir, fname)
+            zip_file.write(file_path, arcname=f"{app_no}/{fname}")
+
+    stream.seek(0)
+    return send_file(
+        stream,
+        as_attachment=True,
+        download_name=f"Trademark_Docs_{app_no}.zip",
+        mimetype="application/zip",
+    )
+
+
+def _get_requested_app_numbers():
+    """Extracts application numbers filter from POST JSON or GET query parameter."""
+    if request.method == "POST":
+        payload = request.get_json(silent=True) or {}
+        apps = payload.get("application_numbers") or payload.get("apps")
+        if isinstance(apps, list):
+            return set(str(a).strip() for a in apps if str(a).strip())
+    query_apps = request.args.get("apps", "").strip()
+    if query_apps:
+        return set(str(a).strip() for a in query_apps.split(",") if str(a).strip())
+    return set()
+
+
+@app.route("/api/export/excel", methods=["GET", "POST"])
 @login_required
 def export_excel():
     username = get_current_username()
@@ -525,6 +567,12 @@ def export_excel():
         records = load_output_json(username)
         if not records:
             return jsonify({"error": "No trademark data is available to export."}), 404
+
+        target_apps = _get_requested_app_numbers()
+        if target_apps:
+            records = [r for r in records if str(r.get("Application Number", "")).strip() in target_apps]
+            if not records:
+                return jsonify({"error": "No matching records found for the selected applications."}), 404
 
         excel_records = []
         for item in records:
@@ -536,10 +584,11 @@ def export_excel():
         stream = BytesIO()
         pd.DataFrame(excel_records).to_excel(stream, index=False, engine="openpyxl")
         stream.seek(0)
+        filename = f"Trade_Mark_Details_Selected_{len(records)}.xlsx" if target_apps else "Trade_Mark_Details.xlsx"
         return send_file(
             stream,
             as_attachment=True,
-            download_name="Trade_Mark_Details.xlsx",
+            download_name=filename,
             mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
     except Exception as exc:
@@ -547,7 +596,7 @@ def export_excel():
         return jsonify({"error": "Could not create the Excel export."}), 500
 
 
-@app.route("/api/export/json")
+@app.route("/api/export/json", methods=["GET", "POST"])
 @login_required
 def export_json():
     username = get_current_username()
@@ -556,16 +605,78 @@ def export_json():
         if not records:
             return jsonify({"error": "No trademark data is available to export."}), 404
 
+        target_apps = _get_requested_app_numbers()
+        if target_apps:
+            records = [r for r in records if str(r.get("Application Number", "")).strip() in target_apps]
+            if not records:
+                return jsonify({"error": "No matching records found for the selected applications."}), 404
+
         stream = BytesIO(json.dumps(records, ensure_ascii=False, indent=4).encode("utf-8"))
+        filename = f"Trade_Mark_Details_Selected_{len(records)}.json" if target_apps else "Trade_Mark_Details.json"
         return send_file(
             stream,
             as_attachment=True,
-            download_name="Trade_Mark_Details.json",
+            download_name=filename,
             mimetype="application/json",
         )
     except Exception as exc:
         log_message(f"[ERROR] Could not create JSON export: {exc}", username=username)
         return jsonify({"error": "Could not create the JSON export."}), 500
+
+
+@app.route("/api/export/pdf-zip", methods=["GET", "POST"])
+@login_required
+def export_pdf_zip():
+    """Exports all or selected application PDFs organized into folders named with each application number."""
+    username = get_current_username()
+    try:
+        records = load_output_json(username)
+        all_app_numbers = [str(r.get("Application Number", "")).strip() for r in records if r.get("Application Number")]
+
+        target_apps = _get_requested_app_numbers()
+        if not target_apps:
+            target_apps = set(all_app_numbers)
+            # Also include any application folder found in DATA_DIR
+            if os.path.exists(DATA_DIR):
+                for folder_name in os.listdir(DATA_DIR):
+                    if os.path.isdir(os.path.join(DATA_DIR, folder_name)):
+                        target_apps.add(str(folder_name).strip())
+
+        if not target_apps:
+            return jsonify({"error": "No application numbers available to export PDFs."}), 404
+
+        stream = BytesIO()
+        total_pdfs_added = 0
+
+        with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as zip_file:
+            for app_no in sorted(target_apps):
+                app_doc_dir = os.path.join(DATA_DIR, str(app_no), "documents")
+                if os.path.exists(app_doc_dir) and os.path.isdir(app_doc_dir):
+                    for fname in os.listdir(app_doc_dir):
+                        if fname.lower().endswith(".pdf"):
+                            full_path = os.path.join(app_doc_dir, fname)
+                            if os.path.exists(full_path) and os.path.getsize(full_path) > 0:
+                                # Place each PDF into folder named with its application number
+                                arcname = f"{app_no}/{fname}"
+                                zip_file.write(full_path, arcname=arcname)
+                                total_pdfs_added += 1
+
+        if total_pdfs_added == 0:
+            return jsonify({"error": "No PDF files found for the selected application(s) yet."}), 404
+
+        stream.seek(0)
+        is_selected = len(target_apps) < len(all_app_numbers) if all_app_numbers else False
+        zip_filename = f"Trademark_PDFs_Selected_{len(target_apps)}_apps.zip" if is_selected else f"Trademark_PDFs_All_{total_pdfs_added}_docs.zip"
+
+        return send_file(
+            stream,
+            as_attachment=True,
+            download_name=zip_filename,
+            mimetype="application/zip",
+        )
+    except Exception as exc:
+        log_message(f"[ERROR] Could not create PDF ZIP export: {exc}", username=username)
+        return jsonify({"error": f"Could not create the PDF ZIP export: {exc}"}), 500
 
 
 @app.route("/api/scrape/clear", methods=["POST"])

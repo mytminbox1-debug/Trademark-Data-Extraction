@@ -188,6 +188,67 @@ async function fetchResults() {
     }
 }
 
+// SELECTION STATE MANAGEMENT
+let selectedAppNumbers = new Set();
+
+function toggleSelectAll(masterCheckbox) {
+    const isChecked = masterCheckbox.checked;
+    const checkboxes = document.querySelectorAll('.row-checkbox');
+    checkboxes.forEach(cb => {
+        cb.checked = isChecked;
+        const appNo = cb.value;
+        if (isChecked) {
+            selectedAppNumbers.add(appNo);
+        } else {
+            selectedAppNumbers.delete(appNo);
+        }
+    });
+    updateSelectionUI();
+}
+
+function toggleRowSelection(appNo, isChecked) {
+    if (isChecked) {
+        selectedAppNumbers.add(String(appNo));
+    } else {
+        selectedAppNumbers.delete(String(appNo));
+    }
+    updateSelectionUI();
+}
+
+function updateSelectionUI() {
+    const totalCount = selectedAppNumbers.size;
+    const actionBar = document.getElementById('selectionActionBar');
+    const countText = document.getElementById('selectedCountText');
+    const masterCheckbox = document.getElementById('selectAllCheckbox');
+
+    if (actionBar && countText) {
+        if (totalCount > 0) {
+            actionBar.style.display = 'flex';
+            countText.innerText = `${totalCount} item(s) selected`;
+        } else {
+            actionBar.style.display = 'none';
+        }
+    }
+
+    if (masterCheckbox) {
+        const visibleCheckboxes = document.querySelectorAll('.row-checkbox');
+        if (visibleCheckboxes.length > 0) {
+            const allChecked = Array.from(visibleCheckboxes).every(cb => cb.checked);
+            masterCheckbox.checked = allChecked;
+        } else {
+            masterCheckbox.checked = false;
+        }
+    }
+}
+
+function clearSelection() {
+    selectedAppNumbers.clear();
+    document.querySelectorAll('.row-checkbox').forEach(cb => cb.checked = false);
+    const masterCheckbox = document.getElementById('selectAllCheckbox');
+    if (masterCheckbox) masterCheckbox.checked = false;
+    updateSelectionUI();
+}
+
 // RENDER & FILTER DATA TABLE
 function filterResultsTable() {
     const query = document.getElementById('tableSearch').value.toLowerCase().trim();
@@ -206,11 +267,12 @@ function filterResultsTable() {
     if (filtered.length === 0) {
         tbody.innerHTML = `
             <tr>
-                <td colspan="8" class="empty-state">
+                <td colspan="9" class="empty-state">
                     <i class="fa-solid fa-box-open"></i>
                     <p>No matching trademark records found.</p>
                 </td>
             </tr>`;
+        updateSelectionUI();
         return;
     }
 
@@ -221,21 +283,31 @@ function filterResultsTable() {
         const filingDate = escapeHtml(item['Filing Date'] || item['Modal Date of Application'] || item['Date of Application'] || '-');
         const mark = escapeHtml(item['TM Applied For'] || item['Modal TM Applied For'] || item['Modal Trade Mark'] || '-');
         const cls = escapeHtml(item['Class'] || item['Modal Class'] || '-');
+        const isChecked = selectedAppNumbers.has(String(item['Application Number'] || ''));
 
         // Document PDFs
         let pdfsHtml = '<span class="text-dim">No docs</span>';
+        let hasPdfs = false;
         if (item['Document Info'] && Array.isArray(item['Document Info']) && item['Document Info'].length > 0) {
+            hasPdfs = true;
             pdfsHtml = item['Document Info'].map(doc => {
                 const docName = escapeHtml(doc.FileName || 'Document');
                 const pdfFileName = docName.endsWith('.pdf') ? docName : `${docName}.pdf`;
-                return `<a href="/api/download/pdf/${appNo}/${encodeURIComponent(pdfFileName)}" target="_blank" class="pdf-pill">
+                return `<a href="/api/download/pdf/${appNo}/${encodeURIComponent(pdfFileName)}" target="_blank" class="pdf-pill" title="View PDF Document">
                             <i class="fa-solid fa-file-pdf"></i> ${docName.substring(0, 14)}...
                         </a>`;
             }).join('');
         }
 
+        const zipBtn = hasPdfs
+            ? `<a href="/api/download/pdf-zip/${appNo}" class="btn-action-zip" title="Download all PDFs for #${appNo} as ZIP (folder structure)"><i class="fa-solid fa-file-zipper"></i></a>`
+            : '';
+
         return `
             <tr>
+                <td style="text-align: center;">
+                    <input type="checkbox" class="row-checkbox" value="${appNo}" ${isChecked ? 'checked' : ''} onchange="toggleRowSelection('${appNo}', this.checked)">
+                </td>
                 <td><a class="app-link" onclick="openDetailsModal('${appNo}')">#${appNo}</a></td>
                 <td><strong>${applicant}</strong></td>
                 <td><span class="tag-status tag-done">${status}</span></td>
@@ -243,13 +315,16 @@ function filterResultsTable() {
                 <td>${mark}</td>
                 <td>${cls}</td>
                 <td>${pdfsHtml}</td>
-                <td style="text-align: center;">
+                <td style="text-align: center; white-space: nowrap;">
                     <button class="btn-action-eye" onclick="openDetailsModal('${appNo}')" title="View Full Details Modal">
                         <i class="fa-regular fa-eye"></i>
                     </button>
+                    ${zipBtn}
                 </td>
             </tr>`;
     }).join('');
+
+    updateSelectionUI();
 }
 
 // OPEN DETAILED POPUP MODAL
@@ -386,31 +461,52 @@ async function clearAllData() {
 }
 
 async function validateAndExport(event, format) {
-    event.preventDefault();
+    if (event) event.preventDefault();
 
     try {
         const res = await fetch('/api/results');
         const data = await res.json();
         const results = Array.isArray(data.results) ? data.results : [];
 
-        if (results.length === 0) {
+        if (results.length === 0 && format !== 'pdf-zip') {
             alert('Warning: No trademark data is available to export.');
             return false;
         }
 
-        const exportUrl = format === 'excel' ? '/api/export/excel' : '/api/export/json';
-        if (confirm(`Export ${results.length} trademark record(s) to ${format.toUpperCase()}?`)) {
+        let exportUrl = '/api/export/excel';
+        let defaultFileName = 'Trade_Mark_Details.xlsx';
+        let confirmText = `Export all ${results.length} trademark record(s) to EXCEL?`;
+
+        if (format === 'json') {
+            exportUrl = '/api/export/json';
+            defaultFileName = 'Trade_Mark_Details.json';
+            confirmText = `Export all ${results.length} trademark record(s) to JSON?`;
+        } else if (format === 'pdf-zip') {
+            exportUrl = '/api/export/pdf-zip';
+            defaultFileName = 'Trademark_PDFs_All.zip';
+            confirmText = `Download all available application PDFs packaged inside per-application folders as a ZIP?`;
+        }
+
+        if (confirm(confirmText)) {
             const exportResponse = await fetch(exportUrl);
             if (!exportResponse.ok) {
                 const error = await exportResponse.json().catch(() => ({}));
                 throw new Error(error.error || `Export failed (HTTP ${exportResponse.status}).`);
             }
 
+            // Extract filename if provided in header
+            const disposition = exportResponse.headers.get('Content-Disposition');
+            let filename = defaultFileName;
+            if (disposition && disposition.includes('filename=')) {
+                const match = disposition.match(/filename="?([^";]+)"?/);
+                if (match && match[1]) filename = match[1];
+            }
+
             const blob = await exportResponse.blob();
             const downloadUrl = URL.createObjectURL(blob);
             const link = document.createElement('a');
             link.href = downloadUrl;
-            link.download = format === 'excel' ? 'Trade_Mark_Details.xlsx' : 'Trade_Mark_Details.json';
+            link.download = filename;
             document.body.appendChild(link);
             link.click();
             link.remove();
@@ -422,6 +518,61 @@ async function validateAndExport(event, format) {
     }
 
     return false;
+}
+
+// EXPORT SELECTED RECORDS (EXCEL / JSON / PDF ZIP)
+async function exportSelected(format) {
+    if (!selectedAppNumbers || selectedAppNumbers.size === 0) {
+        alert('Please select at least one application row using the checkboxes first.');
+        return;
+    }
+
+    const selectedList = Array.from(selectedAppNumbers);
+    const count = selectedList.length;
+
+    let endpoint = '/api/export/excel';
+    let defaultFileName = `Trade_Mark_Details_Selected_${count}.xlsx`;
+
+    if (format === 'json') {
+        endpoint = '/api/export/json';
+        defaultFileName = `Trade_Mark_Details_Selected_${count}.json`;
+    } else if (format === 'pdf-zip') {
+        endpoint = '/api/export/pdf-zip';
+        defaultFileName = `Trademark_PDFs_Selected_${count}_apps.zip`;
+    }
+
+    try {
+        const response = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ application_numbers: selectedList })
+        });
+
+        if (!response.ok) {
+            const error = await response.json().catch(() => ({}));
+            throw new Error(error.error || `Export failed (HTTP ${response.status}).`);
+        }
+
+        const disposition = response.headers.get('Content-Disposition');
+        let filename = defaultFileName;
+        if (disposition && disposition.includes('filename=')) {
+            const match = disposition.match(/filename="?([^";]+)"?/);
+            if (match && match[1]) filename = match[1];
+        }
+
+        const blob = await response.blob();
+        const downloadUrl = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = downloadUrl;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(downloadUrl);
+    } catch (err) {
+        alert(err.message || 'Unable to export selected items. Please try again.');
+        console.error('Selected export failed:', err);
+    }
 }
 
 // CONTROL ACTIONS
