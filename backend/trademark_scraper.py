@@ -159,13 +159,19 @@ class TrademarkScraper:
         res = self.session.post(f"{BASE_URL}/TradeMarkApplication/ViewRegistration", headers=headers_form, data=form_data, timeout=15)
         return res.text
 
-    def extract_modal_details(self, res_html: str) -> dict:
+    def _get_safe_tab_token(self) -> str:
+        """Safely extracts TabToken without throwing CookieConflictError."""
+        token = next((c.value for c in self.session.cookies if c.name == "TabToken"), "")
+        if not token:
+            token = self.headers.get("Tab-Token", "")
+        return token
+
+    def extract_modal_details(self, res_html: str, antiforgery_token: str = "") -> dict:
         """
         Scrapes all detailed fields from the application details modal popup.
         """
         try:
             check_stop_requested()
-            # Website uses ViewAppDetails() function, NOT Details()
             doc_token_match = re.search(r"onclick=\"ViewAppDetails\('([^']+)'\)\"", res_html)
             if not doc_token_match:
                 doc_token_match = re.search(r'onclick="ViewAppDetails\(\'([^\']+)\'\)"', res_html)
@@ -174,29 +180,30 @@ class TrademarkScraper:
                 return {}
 
             det_token = html.unescape(doc_token_match.group(1))
-            tab_token_val = self.headers.get("Tab-Token", "")
-            try:
-                c_val = self.session.cookies.get("TabToken")
-                if c_val:
-                    tab_token_val = c_val
-            except Exception:
-                pass
+            tab_token_val = self._get_safe_tab_token()
+
+            # Find RequestVerificationToken in response HTML
+            req_verif_token = antiforgery_token
+            m_rvt = re.search(r'name=["\'](?:__RequestVerificationToken|AntiforgeryToken)["\'][^>]*value=["\']([^"\']+)["\']', res_html)
+            if not m_rvt:
+                m_rvt = re.search(r'value=["\']([^"\']+)["\'][^>]*name=["\'](?:__RequestVerificationToken|AntiforgeryToken)["\']', res_html)
+            if m_rvt:
+                req_verif_token = m_rvt.group(1)
 
             headers_form = {
                 'Accept': '*/*',
                 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
                 'Origin': 'https://tmrsearch.ipindia.gov.in',
                 'Tab-Token': tab_token_val,
+                'RequestVerificationToken': req_verif_token,
                 'User-Agent': self.headers['User-Agent'],
                 'X-Requested-With': 'XMLHttpRequest',
             }
 
-            # Try ViewAppDetails endpoint first, then fallback to Details
             self._human_delay()
-            res = self.session.post(f"{BASE_URL}/RegisteredTM/ViewAppDetails", headers=headers_form, data={'token': det_token}, timeout=15)
+            res = self.session.post(f"{BASE_URL}/RegisteredTM/Details", headers=headers_form, data={'token': det_token}, timeout=20)
             if res.status_code != 200 or not res.text.strip():
-                log_message(f"[WARNING] 🟡 ViewAppDetails returned {res.status_code}, trying /Details...")
-                res = self.session.post(f"{BASE_URL}/RegisteredTM/Details", headers=headers_form, data={'token': det_token}, timeout=15)
+                res = self.session.post(f"{BASE_URL}/RegisteredTM/ViewAppDetails", headers=headers_form, data={'token': det_token}, timeout=20)
             if res.status_code != 200:
                 log_message(f"[WARNING] 🟡 Modal Details API returned status {res.status_code}")
                 return {}
@@ -218,9 +225,8 @@ class TrademarkScraper:
                     if label_clean and val_clean:
                         modal_data[f"Modal {label_clean}"] = val_clean
 
-            # Strategy 2: Fallback - iterate all tr rows, treat td[1] as label, td[2] as value
+            # Strategy 2: Fallback - iterate all tr rows
             if not modal_data:
-                log_message(f"[WARNING] 🟡 Modal: Strategy 1 XPath found no fields, trying row-based fallback...")
                 for tr in sel.xpath('//table//tr'):
                     tds = tr.xpath('.//td')
                     if len(tds) >= 2:
@@ -233,9 +239,6 @@ class TrademarkScraper:
 
             if modal_data:
                 log_message(f"[SUCCESS] 🟢 Step 4: Extracted {len(modal_data)} modal popup fields.")
-            else:
-                log_message(f"[WARNING] 🟡 Modal: No fields extracted. Response snippet: {res.text[:400]}")
-
             return modal_data
         except Exception as e:
             if "paused" in str(e):
@@ -243,7 +246,7 @@ class TrademarkScraper:
             log_message(f"[WARNING] 🟡 Could not extract modal details: {e}")
             return {}
 
-    def extract_and_download_documents(self, doc_tokens: list, app_no: str) -> list:
+    def extract_and_download_documents(self, doc_tokens: list, app_no: str, res_html: str = "", antiforgery_token: str = "") -> list:
         """
         Fetches document list and downloads all related PDFs into data/<app_no>/documents/
         """
@@ -254,37 +257,39 @@ class TrademarkScraper:
         try:
             check_stop_requested()
             doc_token = doc_tokens[0]
-            tab_token_val = self.headers.get("Tab-Token", "")
-            try:
-                c_val = self.session.cookies.get("TabToken")
-                if c_val:
-                    tab_token_val = c_val
-            except Exception:
-                pass
+            tab_token_val = self._get_safe_tab_token()
+
+            # Find RequestVerificationToken in response HTML
+            req_verif_token = antiforgery_token
+            if res_html:
+                m_rvt = re.search(r'name=["\'](?:__RequestVerificationToken|AntiforgeryToken)["\'][^>]*value=["\']([^"\']+)["\']', res_html)
+                if not m_rvt:
+                    m_rvt = re.search(r'value=["\']([^"\']+)["\'][^>]*name=["\'](?:__RequestVerificationToken|AntiforgeryToken)["\']', res_html)
+                if m_rvt:
+                    req_verif_token = m_rvt.group(1)
 
             headers_form = {
                 'Accept': '*/*',
                 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
                 'Origin': 'https://tmrsearch.ipindia.gov.in',
                 'Tab-Token': tab_token_val,
+                'RequestVerificationToken': req_verif_token,
                 'User-Agent': self.headers['User-Agent'],
                 'X-Requested-With': 'XMLHttpRequest',
             }
 
             self._human_delay()
-            # Try multiple possible endpoints for documents modal
             endpoints_to_try = [
                 f"{BASE_URL}/RegisteredTM/GetDocumentsDetails",
                 f"{BASE_URL}/RegisteredTM/UploadedDocuments",
                 f"{BASE_URL}/RegisteredTM/ViewUploadedDocuments",
                 f"{BASE_URL}/RegisteredTM/Documents",
-                f"{BASE_URL}/TradeMarkApplication/GetDocumentsDetails",
             ]
 
             res = None
             for ep in endpoints_to_try:
                 try:
-                    candidate_res = self.session.post(ep, headers=headers_form, data={'token': doc_token}, timeout=15)
+                    candidate_res = self.session.post(ep, headers=headers_form, data={'token': doc_token}, timeout=20)
                     if candidate_res.status_code == 200 and ("<table" in candidate_res.text.lower() or "document" in candidate_res.text.lower()):
                         res = candidate_res
                         break
@@ -296,8 +301,6 @@ class TrademarkScraper:
                 return []
 
             sel = Selector(res.text)
-
-            # Try specific class first, then fallback to any table with rows
             all_rows = sel.xpath('//table[@class="document-table"]//tr').getall()
             if not all_rows:
                 all_rows = sel.xpath('//table[contains(@class,"table")]//tr').getall()
@@ -305,7 +308,8 @@ class TrademarkScraper:
                 all_rows = sel.xpath('//table//tr').getall()
 
             if not all_rows:
-                log_message(f"[WARNING] 🟡 No document table rows found for #{app_no}. Response snippet: {res.text[:300]}")
+                log_message(f"[WARNING] 🟡 No document table rows found for #{app_no}.")
+                return []
 
             doc_records = []
             log_message(f"[INFO] 🔵 Step 5: Downloading PDF documents for #{app_no}...", app_no)
@@ -330,7 +334,6 @@ class TrademarkScraper:
                     row_sel.xpath('.//a/@href').get()
                 )
 
-                # Also check onclick attributes
                 onclick_elem = (
                     row_sel.xpath('.//td[4]//a/@onclick').get() or
                     row_sel.xpath('.//td[last()]//a/@onclick').get() or
@@ -341,7 +344,6 @@ class TrademarkScraper:
                 link_str = (link_elem or "").strip()
                 if not link_str or link_str.startswith("javascript:") or link_str == "#":
                     if onclick_elem:
-                        # Extract URL from window.open or function parameter
                         url_match = re.search(r"['\"]([^'\"]+\.pdf[^'\"]*)['\"]", onclick_elem, re.IGNORECASE)
                         if not url_match:
                             url_match = re.search(r"\(['\"]([^'\"]+)['\"]\)", onclick_elem)
@@ -353,13 +355,25 @@ class TrademarkScraper:
 
                 if link_str.startswith("http"):
                     doc_url = link_str
-                elif link_str.startswith("/"):
+                elif link_str.startswith("/estatus"):
                     doc_url = f"https://tmrsearch.ipindia.gov.in{link_str}"
+                elif link_str.startswith("/"):
+                    doc_url = f"{BASE_URL}{link_str}"
                 else:
-                    doc_url = f"{BASE_URL}/{link_str}"
+                    if "RegisteredTM" in link_str:
+                        doc_url = f"{BASE_URL}/{link_str}"
+                    else:
+                        doc_url = f"{BASE_URL}/RegisteredTM/{link_str}"
 
                 self._human_delay()
-                doc_res = self.session.get(doc_url, stream=True, headers=self.headers, timeout=20)
+                try:
+                    doc_res = self.session.get(doc_url, stream=True, headers=self.headers, timeout=60)
+                    if doc_res.status_code != 200 or len(doc_res.content) < 100:
+                        doc_res = self.session.post(doc_url, stream=True, headers=headers_form, timeout=60)
+                except Exception as dl_err:
+                    log_message(f"[WARNING] 🟡 Download request error: {dl_err}", app_no)
+                    continue
+
                 if doc_res.status_code == 200 and len(doc_res.content) > 100:
                     content_type = doc_res.headers.get("Content-Type", "application/pdf").split(';')[0]
                     clean_filename = re.sub(r'[\\/*?:"<>|]', "_", name)
@@ -474,7 +488,7 @@ class TrademarkScraper:
         # ---- Extract modal details via ViewAppDetails ----
         self._step_delay("extracting modal details")
         check_stop_requested()
-        modal_details = self.extract_modal_details(res_html)
+        modal_details = self.extract_modal_details(res_html, token)
         data.update(modal_details)
 
         # ---- Extract and download documents ----
@@ -514,7 +528,7 @@ class TrademarkScraper:
 
         log_message(f"[INFO] 🔵 Document tokens found: {len(doc_tokens)}")
 
-        doc_records = self.extract_and_download_documents(doc_tokens, app_no)
+        doc_records = self.extract_and_download_documents(doc_tokens, app_no, res_html, token)
 
         if not data.get("Application Number") or data.get("Application Number") == "0":
             data["Application Number"] = str(app_no)
