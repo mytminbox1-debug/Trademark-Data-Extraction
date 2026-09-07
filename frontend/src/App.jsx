@@ -230,7 +230,11 @@ function Dashboard({ user, onLogout, onOpenAdmin }) {
     }
     await refreshStatus()
   }
-  async function stopScraping() { await fetch('/api/scrape/stop', { method: 'POST' }); await refreshStatus() }
+  async function stopScraping() {
+    setStatus((prev) => ({ ...prev, is_running: false, current_app: '', current_step: 'System Idle', step_number: 0 }))
+    await fetch('/api/scrape/stop', { method: 'POST' })
+    await refreshStatus()
+  }
   async function clearData() {
     if (!window.confirm('Are you sure you want to clear all data?')) return
     await fetch('/api/scrape/clear', { method: 'POST' })
@@ -418,8 +422,8 @@ function Dashboard({ user, onLogout, onOpenAdmin }) {
       </aside>
 
       <main className="panel results-panel">
-        {/* Continuous Live Extraction Progress Banner (Stays continuously visible until full batch completes) */}
-        {(status.is_running || status.pending > 0 || (status.total > 0 && status.completed < status.total)) ? (
+        {/* Continuous Live Extraction Progress Banner (Shown strictly when scraper is actively running) */}
+        {status.is_running ? (
           <div className="active-scraper-banner">
             <div className="banner-header">
               <div className="banner-title">
