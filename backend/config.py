@@ -38,18 +38,18 @@ OUTPUT_EXCEL_PATH = os.path.join(OUTPUT_DIR, "Trade_Mark_Details.xlsx")
 COOKIE_EXPIRE_SECONDS = 25 * 60  # 25 minutes
 IMAP_TIMEOUT_SECONDS = 45        # Gmail IMAP wait timeout
 
-# Anti-Bot Delay Settings (in seconds)
-# Delay between scraping two different application numbers
-DELAY_BETWEEN_APPS_MIN = float(os.getenv("DELAY_BETWEEN_APPS_MIN", "4"))
-DELAY_BETWEEN_APPS_MAX = float(os.getenv("DELAY_BETWEEN_APPS_MAX", "9"))
+# Anti-Bot Delay Settings (in seconds) - Safe-Fast Anti-Block Profile
+# Delay between scraping two different application numbers (Prevents IP rate-limiting)
+DELAY_BETWEEN_APPS_MIN = float(os.getenv("DELAY_BETWEEN_APPS_MIN", "2.0"))
+DELAY_BETWEEN_APPS_MAX = float(os.getenv("DELAY_BETWEEN_APPS_MAX", "4.0"))
 
-# Delay between individual steps within one scrape (captcha, form, modal, etc.)
-DELAY_BETWEEN_STEPS_MIN = float(os.getenv("DELAY_BETWEEN_STEPS_MIN", "1.5"))
-DELAY_BETWEEN_STEPS_MAX = float(os.getenv("DELAY_BETWEEN_STEPS_MAX", "4"))
+# Delay between individual steps within one scrape (Mimics fast human navigation)
+DELAY_BETWEEN_STEPS_MIN = float(os.getenv("DELAY_BETWEEN_STEPS_MIN", "0.4"))
+DELAY_BETWEEN_STEPS_MAX = float(os.getenv("DELAY_BETWEEN_STEPS_MAX", "0.9"))
 
-# Small jitter added to every HTTP request to mimic human browsing
-DELAY_REQUEST_JITTER_MIN = float(os.getenv("DELAY_REQUEST_JITTER_MIN", "0.3"))
-DELAY_REQUEST_JITTER_MAX = float(os.getenv("DELAY_REQUEST_JITTER_MAX", "1.2"))
+# Small random jitter added to HTTP requests (Prevents fixed-cadence bot detection)
+DELAY_REQUEST_JITTER_MIN = float(os.getenv("DELAY_REQUEST_JITTER_MIN", "0.1"))
+DELAY_REQUEST_JITTER_MAX = float(os.getenv("DELAY_REQUEST_JITTER_MAX", "0.3"))
 
 # Pool of realistic User-Agent strings to rotate per session
 USER_AGENT_POOL = [

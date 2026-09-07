@@ -96,11 +96,17 @@ async function fetchStatus() {
     }
 }
 
-// RENDER COLOR-CODED HIGH CONTRAST CONSOLE LOGS
+// RENDER COLOR-CODED HIGH CONTRAST CONSOLE LOGS WITHOUT FLICKERING
 function renderConsoleLogs(container, logs) {
-    if (!container || !logs) return;
+    if (!container || !logs || logs.length === 0) return;
 
-    container.innerHTML = logs.map(log => {
+    const signature = logs.length + ":" + logs[logs.length - 1];
+    if (container._lastLogSignature === signature) {
+        return; // Nothing changed, skip DOM re-render to prevent blinking
+    }
+    container._lastLogSignature = signature;
+
+    const htmlContent = logs.map(log => {
         const text = escapeHtml(log);
         let logClass = "log-info";
 
@@ -115,13 +121,21 @@ function renderConsoleLogs(container, logs) {
         return `<div class="log-line ${logClass}">${text}</div>`;
     }).join('');
 
-    container.scrollTop = container.scrollHeight;
+    const isScrolledNearBottom = (container.scrollHeight - container.scrollTop - container.clientHeight) < 80;
+    container.innerHTML = htmlContent;
+
+    if (isScrolledNearBottom) {
+        container.scrollTop = container.scrollHeight;
+    }
 }
 
 // FULLSCREEN LOG MODAL CONTROLS
 function openFullLogModal() {
     const fullConsole = document.getElementById('fullConsoleLogs');
-    renderConsoleLogs(fullConsole, globalLogs);
+    if (fullConsole) {
+        fullConsole._lastLogSignature = "";
+        renderConsoleLogs(fullConsole, globalLogs);
+    }
     document.getElementById('fullLogModal').classList.add('active');
 }
 
@@ -129,49 +143,36 @@ function closeFullLogModal() {
     document.getElementById('fullLogModal').classList.remove('active');
 }
 
-// DYNAMIC WORKFLOW PIPELINE HIGHLIGHTER (STEPS 1 to 5)
+// DYNAMIC WORKFLOW PIPELINE HIGHLIGHTER (STEPS 1 to 5) WITHOUT FLICKERING
 function updateWorkflowSteps(logs) {
     if (!logs || logs.length === 0) return;
+    const lastLog = logs[logs.length - 1] || "";
+    const signature = logs.length + ":" + lastLog;
+    if (updateWorkflowSteps._lastSignature === signature) return;
+    updateWorkflowSteps._lastSignature = signature;
+
     const combinedLogs = logs.join(' ');
 
-    const step1 = document.getElementById('step1');
-    const step2 = document.getElementById('step2');
-    const step3 = document.getElementById('step3');
-    const step4 = document.getElementById('step4');
-    const step5 = document.getElementById('step5');
+    const stepElements = [
+        { el: document.getElementById('step1'), match: combinedLogs.includes("Step 1") || combinedLogs.includes("Session") || combinedLogs.includes("antiforgery"), active: lastLog.includes("Step 1") },
+        { el: document.getElementById('step2'), match: combinedLogs.includes("Step 2") || combinedLogs.includes("CAPTCHA"), active: lastLog.includes("Step 2") },
+        { el: document.getElementById('step3'), match: combinedLogs.includes("Step 3") || combinedLogs.includes("OTP"), active: lastLog.includes("Step 3") },
+        { el: document.getElementById('step4'), match: combinedLogs.includes("Step 4") || combinedLogs.includes("Extracting details"), active: lastLog.includes("Step 4") },
+        { el: document.getElementById('step5'), match: combinedLogs.includes("Step 5") || combinedLogs.includes("PDF") || combinedLogs.includes("Downloaded") || combinedLogs.includes("Completed"), active: lastLog.includes("Step 5") || lastLog.includes("Completed") }
+    ];
 
-    // Reset steps
-    [step1, step2, step3, step4, step5].forEach(s => { if (s) s.className = 'pipeline-step step-idle'; });
-
-    const hasStep1 = combinedLogs.includes("Step 1") || combinedLogs.includes("Session") || combinedLogs.includes("antiforgery");
-    const hasStep2 = combinedLogs.includes("Step 2") || combinedLogs.includes("CAPTCHA");
-    const hasStep3 = combinedLogs.includes("Step 3") || combinedLogs.includes("OTP");
-    const hasStep4 = combinedLogs.includes("Step 4") || combinedLogs.includes("Extracting details");
-    const hasStep5 = combinedLogs.includes("Step 5") || combinedLogs.includes("PDF") || combinedLogs.includes("Downloaded") || combinedLogs.includes("Successfully scraped");
-
-    if (hasStep1) {
-        if (step1) step1.className = 'pipeline-step step-done';
-    }
-    if (hasStep2) {
-        if (step2) step2.className = 'pipeline-step step-done';
-    }
-    if (hasStep3) {
-        if (step3) step3.className = 'pipeline-step step-done';
-    }
-    if (hasStep4) {
-        if (step4) step4.className = 'pipeline-step step-done';
-    }
-    if (hasStep5) {
-        if (step5) step5.className = 'pipeline-step step-done';
-    }
-
-    // Set currently active step if scraper is running
-    const lastLog = logs[logs.length - 1] || "";
-    if (lastLog.includes("Step 1")) { if (step1) step1.className = 'pipeline-step step-active'; }
-    else if (lastLog.includes("Step 2")) { if (step2) step2.className = 'pipeline-step step-active'; }
-    else if (lastLog.includes("Step 3")) { if (step3) step3.className = 'pipeline-step step-active'; }
-    else if (lastLog.includes("Step 4")) { if (step4) step4.className = 'pipeline-step step-active'; }
-    else if (lastLog.includes("Step 5")) { if (step5) step5.className = 'pipeline-step step-done'; }
+    stepElements.forEach(s => {
+        if (!s.el) return;
+        let targetClass = 'pipeline-step step-idle';
+        if (s.active) {
+            targetClass = (s.el.id === 'step5' && (lastLog.includes("Completed") || lastLog.includes("Downloaded"))) ? 'pipeline-step step-done' : 'pipeline-step step-active';
+        } else if (s.match) {
+            targetClass = 'pipeline-step step-done';
+        }
+        if (s.el.className !== targetClass) {
+            s.el.className = targetClass;
+        }
+    });
 }
 
 // FETCH RESULTS TABLE DATA

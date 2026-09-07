@@ -62,10 +62,8 @@ class TrademarkScraper:
         time.sleep(delay)
 
     def _step_delay(self, step_name: str = ""):
-        """Longer random delay between major scraping steps to look natural."""
+        """Lightweight delay between steps to maintain connection stability."""
         delay = random.uniform(DELAY_BETWEEN_STEPS_MIN, DELAY_BETWEEN_STEPS_MAX)
-        if step_name:
-            self._log(f"[INFO] ⏳ Waiting {delay:.1f}s before {step_name}...")
         time.sleep(delay)
 
     def _ensure_session(self):
@@ -121,11 +119,16 @@ class TrademarkScraper:
         return answer
 
     def get_public_key(self) -> str:
+        if hasattr(self, "_cached_public_key") and self._cached_public_key:
+            return self._cached_public_key
         check_stop_requested()
         self._ensure_session()
         self._human_delay()
         res = self.session.get(f"{BASE_URL}/Crypto/GetPublicKey", headers=self.headers, timeout=10)
-        return res.text.strip()
+        key = res.text.strip()
+        if key:
+            self._cached_public_key = key
+        return key
 
     def validate_captcha(self, answer: str, public_key: str):
         check_stop_requested()
