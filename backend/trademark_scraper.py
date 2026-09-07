@@ -391,7 +391,8 @@ class TrademarkScraper:
             self._log(f"[INFO] 🔵 Step 5: Fast parallel downloading {len(valid_rows)} document(s) for #{app_no}...", app_no)
 
             doc_records = []
-            max_workers = min(len(valid_rows), 5) if len(valid_rows) > 0 else 1
+            # Concurrency limit of 2 prevents IP India from throttling or timing out large PDF streams
+            max_workers = min(len(valid_rows), 2) if len(valid_rows) > 0 else 1
 
             with ThreadPoolExecutor(max_workers=max_workers) as executor:
                 futures = {
@@ -423,7 +424,8 @@ class TrademarkScraper:
 
     def _download_single_document(self, doc_item: dict, download_dir: str, app_no: str, headers_form: dict) -> dict:
         """
-        High-speed single document downloader using 1MB memory buffer and connection pooling.
+        Reliable high-speed single document downloader with 64KB chunk streaming,
+        180s read timeout, and automatic retry for large PDFs.
         """
         check_stop_requested()
         doc_name = doc_item["name"]
@@ -452,13 +454,15 @@ class TrademarkScraper:
         downloaded_bytes = 0
         content_type = "application/pdf"
 
-        # 1MB chunk size reduces syscall overhead significantly on large files
-        chunk_size = 1048576
+        # 64KB chunk streaming keeps network sockets active and prevents ReadTimeout on slow gov servers
+        chunk_size = 65536
+        # Generous timeout: 30s connection, 180s read to comfortably stream 20MB+ files
+        dl_timeout = (30, 180)
 
-        for attempt in range(1, 3):
+        for attempt in range(1, 4):
             try:
                 check_stop_requested()
-                with self.session.get(doc_url, stream=True, headers=self.headers, timeout=(15, 60)) as doc_res:
+                with self.session.get(doc_url, stream=True, headers=self.headers, timeout=dl_timeout) as doc_res:
                     if doc_res.status_code == 200:
                         downloaded_bytes = 0
                         with open(file_path, "wb") as fp:
@@ -472,7 +476,7 @@ class TrademarkScraper:
                             break
                     elif attempt == 1:
                         # Fallback to POST
-                        with self.session.post(doc_url, stream=True, headers=headers_form, timeout=(15, 60)) as doc_post_res:
+                        with self.session.post(doc_url, stream=True, headers=headers_form, timeout=dl_timeout) as doc_post_res:
                             if doc_post_res.status_code == 200:
                                 downloaded_bytes = 0
                                 with open(file_path, "wb") as fp:
@@ -487,8 +491,14 @@ class TrademarkScraper:
             except Exception as dl_err:
                 if "paused" in str(dl_err) or "ScraperStoppedException" in type(dl_err).__name__:
                     raise dl_err
-                self._log(f"[WARNING] 🟡 Attempt {attempt} error downloading '{clean_filename}': {dl_err}", app_no)
-                time.sleep(1)
+                # Remove partially downloaded/corrupt file before retrying
+                if os.path.exists(file_path):
+                    try:
+                        os.remove(file_path)
+                    except Exception:
+                        pass
+                self._log(f"[WARNING] 🟡 Attempt {attempt}/3 error downloading '{clean_filename}': {dl_err}", app_no)
+                time.sleep(attempt * 1.5)
 
         if download_success:
             mb_size = downloaded_bytes / (1024 * 1024)
