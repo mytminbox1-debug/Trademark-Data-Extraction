@@ -166,11 +166,25 @@ function Dashboard({ user, onLogout }) {
   }
 
   useEffect(() => {
-    refreshStatus().catch(console.error)
-    refreshResults().catch(console.error)
-    const statusTimer = setInterval(() => refreshStatus().catch(console.error), 3000)
-    const resultsTimer = setInterval(() => refreshResults().catch(console.error), 5000)
-    return () => { clearInterval(statusTimer); clearInterval(resultsTimer) }
+    let active = true
+    let inFlight = false
+
+    async function syncData() {
+      if (inFlight || !active) return
+      inFlight = true
+      try {
+        await refreshStatus()
+        await refreshResults()
+      } catch (err) {
+        console.error('Polling error:', err)
+      } finally {
+        inFlight = false
+      }
+    }
+
+    syncData()
+    const timer = setInterval(syncData, 1800)
+    return () => { active = false; clearInterval(timer) }
   }, [])
 
   async function submitNumbers() {
@@ -307,7 +321,10 @@ function Dashboard({ user, onLogout }) {
     <header className="topbar">
       <div className="brand-mark">▥</div>
       <div className="brand-copy"><h1>IP India Trademark Intelligence</h1><p>Trademark data and document extraction</p></div>
-      <div className="run-status">{status.is_running ? `Scraping #${status.current_app}` : 'System Idle'}</div>
+      <div className={`run-status ${status.is_running ? 'running' : ''}`}>
+        <span className="status-indicator-dot" />
+        <span>{status.is_running ? `Scraping #${status.current_app || 'Active'}` : 'System Idle'}</span>
+      </div>
       <div className="user-badge" title={`Logged in as ${user.username}`}>
         <span className="user-avatar">{(user.full_name || user.username)[0].toUpperCase()}</span>
         <span className="user-name">{user.full_name || user.username}</span>
@@ -364,6 +381,44 @@ function Dashboard({ user, onLogout }) {
       </aside>
 
       <main className="panel results-panel">
+        {/* Live Active Scraper Progress Card */}
+        {status.is_running && (
+          <div className="active-scraper-banner">
+            <div className="banner-header">
+              <div className="banner-title">
+                <span className="live-pulse-dot" />
+                <span>Active Extraction in Progress: <strong>#{status.current_app || 'Active Task'}</strong></span>
+              </div>
+              <span className="banner-step-badge">{status.current_step || 'Processing...'}</span>
+            </div>
+            <div className="banner-progress-track">
+              <div className="banner-progress-bar" />
+            </div>
+            <div className="banner-stepper">
+              <div className={`step-node ${status.step_number > 1 ? 'completed' : status.step_number === 1 ? 'active' : ''}`}>
+                <span className="step-icon">🔐</span>
+                <span className="step-label">1. Session</span>
+              </div>
+              <div className={`step-node ${status.step_number > 2 ? 'completed' : status.step_number === 2 ? 'active' : ''}`}>
+                <span className="step-icon">🧩</span>
+                <span className="step-label">2. CAPTCHA</span>
+              </div>
+              <div className={`step-node ${status.step_number > 3 ? 'completed' : status.step_number === 3 ? 'active' : ''}`}>
+                <span className="step-icon">🔍</span>
+                <span className="step-label">3. Search</span>
+              </div>
+              <div className={`step-node ${status.step_number > 4 ? 'completed' : status.step_number === 4 ? 'active' : ''}`}>
+                <span className="step-icon">📋</span>
+                <span className="step-label">4. Details</span>
+              </div>
+              <div className={`step-node ${status.step_number >= 5 ? 'completed' : status.step_number === 5 ? 'active' : ''}`}>
+                <span className="step-icon">📄</span>
+                <span className="step-label">5. PDFs</span>
+              </div>
+            </div>
+          </div>
+        )}
+
         <div className="results-toolbar">
           <div>
             <h2>▦ Extracted Trademark Records</h2>

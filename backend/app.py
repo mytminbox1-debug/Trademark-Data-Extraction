@@ -38,11 +38,14 @@ class ScraperStoppedException(Exception):
 scraper_state = {
     "is_running": False,
     "current_app": "",
+    "current_step": "System Idle",
+    "step_number": 0,
     "total": 0,
     "completed": 0,
     "failed": 0,
     "logs": {},       # per-user logs: {username: [messages]}
-    "stop_requested": False
+    "stop_requested": False,
+    "last_active": time.time()
 }
 
 app_logs = {}
@@ -68,6 +71,32 @@ def log_message(msg: str, app_no: str = None, username: str = ""):
             pass
 
     with scraper_lock:
+        scraper_state["last_active"] = time.time()
+        
+        # Parse active step from log message for live UI animation
+        if "Step 1" in msg or "Initializing HTTP" in msg:
+            scraper_state["current_step"] = "Step 1/5: Initializing Session & Tokens..."
+            scraper_state["step_number"] = 1
+        elif "Step 2" in msg or "CAPTCHA" in msg:
+            scraper_state["current_step"] = "Step 2/5: Solving Arithmetic CAPTCHA..."
+            scraper_state["step_number"] = 2
+        elif "Step 3" in msg or "Submitting Search" in msg:
+            scraper_state["current_step"] = f"Step 3/5: Submitting Search Query for #{app_no or scraper_state.get('current_app', '')}..."
+            scraper_state["step_number"] = 3
+        elif "Step 4" in msg or "modal" in msg.lower() or "Extracted main" in msg:
+            scraper_state["current_step"] = "Step 4/5: Extracting Trademark Details..."
+            scraper_state["step_number"] = 4
+        elif "Step 5" in msg or "Downloading" in msg:
+            doc_part = msg.split("Downloading:")[-1].strip().strip("'") if "Downloading:" in msg else "Documents"
+            scraper_state["current_step"] = f"Step 5/5: Downloading {doc_part}..."
+            scraper_state["step_number"] = 5
+        elif "Cooling down" in msg:
+            scraper_state["current_step"] = "Anti-Bot Cooldown before next application..."
+            scraper_state["step_number"] = 5
+        elif "OTP" in msg:
+            scraper_state["current_step"] = "Auto-Authenticating Session (Gmail OTP)..."
+            scraper_state["step_number"] = 1
+
         # Store logs per-user
         if username:
             if username not in scraper_state["logs"]:
@@ -367,6 +396,8 @@ def get_status():
     return jsonify({
         "is_running": state["is_running"],
         "current_app": state["current_app"],
+        "current_step": state.get("current_step", "System Idle"),
+        "step_number": state.get("step_number", 0),
         "total": total_count,
         "completed": completed_count,
         "pending": pending_count,
