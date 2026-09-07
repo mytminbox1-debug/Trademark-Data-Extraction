@@ -453,15 +453,16 @@ function Dashboard({ user, onLogout }) {
                     title="Select / Deselect All"
                   />
                 </th>
-                {columns.map((column) => (
-                  <th key={column}>{column === 'Document Info' ? 'PDF Documents' : column === 'Requested By' ? 'Requested By' : column}</th>
-                ))}
-                <th style={{ textAlign: 'center' }}>Action</th>
+                <th style={{ width: '105px' }}>App No.</th>
+                <th>Applicant &amp; Trademark Details</th>
+                <th style={{ width: '105px' }}>Status</th>
+                <th style={{ width: '155px' }}>PDF Documents</th>
+                <th style={{ width: '80px', textAlign: 'center' }}>Action</th>
               </tr>
             </thead>
             <tbody>
               {!filtered.length ? (
-                <tr><td colSpan={columns.length + 2} className="empty">No matching trademark records found.</td></tr>
+                <tr><td colSpan={6} className="empty">No matching trademark records found.</td></tr>
               ) : (
                 filtered.map((item) => {
                   const appNo = String(item['Application Number'] || '')
@@ -469,7 +470,6 @@ function Dashboard({ user, onLogout }) {
                     <ResultRow
                       key={appNo}
                       item={item}
-                      columns={columns}
                       isSelected={selectedApps.has(appNo)}
                       onToggleSelect={() => toggleSelectRow(appNo)}
                       onOpen={() => setSelected(item)}
@@ -525,8 +525,13 @@ function Metric({ label, value, tone, icon }) {
   return <div className={`metric ${tone}`}><strong>{icon}</strong><div><span>{label}</span><b>{value || 0}</b></div></div>
 }
 
-function ResultRow({ item, columns, onOpen, isSelected, onToggleSelect }) {
+function ResultRow({ item, onOpen, isSelected, onToggleSelect }) {
   const appNo = String(item['Application Number'] || '')
+  const applicant = item['Applicant Name'] || '-'
+  const status = item['status'] || '-'
+  const cls = item['Class'] || '-'
+  const tm = item['TM Applied For'] || ''
+  const filingDate = item['Filing Date'] || ''
   const hasPdfs = Array.isArray(item['Document Info']) && item['Document Info'].length > 0
 
   return (
@@ -538,17 +543,27 @@ function ResultRow({ item, columns, onOpen, isSelected, onToggleSelect }) {
           onChange={onToggleSelect}
         />
       </td>
-      {columns.map((column) => (
-        <td key={column}>
-          {column === 'Application Number' ? <span className="app-number" onClick={onOpen} style={{ cursor: 'pointer' }}>#{item[column]}</span>
-            : column === 'Applicant Name' ? <b>{item[column] || '-'}</b>
-            : column === 'status' ? <span className="status-pill">{item[column] || '-'}</span>
-            : column === 'Requested By' ? <span className="requested-by-pill">{item[column] || '-'}</span>
-            : column === 'Document Info' ? <DocumentLinks documents={item[column]} appNo={appNo} preview />
-            : typeof item[column] === 'object' ? JSON.stringify(item[column])
-            : item[column] || '-'}
-        </td>
-      ))}
+      <td>
+        <span className="app-number" onClick={onOpen} title="Click to view full modal details">
+          #{appNo}
+        </span>
+      </td>
+      <td>
+        <div className="applicant-col">
+          <span className="applicant-name">{applicant}</span>
+          <div className="sub-detail-text">
+            {cls !== '-' && <span className="sub-detail-badge">Class {cls}</span>}
+            {tm && <span>• TM: <strong>{tm}</strong></span>}
+            {filingDate && <span>• {filingDate}</span>}
+          </div>
+        </div>
+      </td>
+      <td>
+        <span className="status-pill">{status}</span>
+      </td>
+      <td>
+        <DocumentLinks documents={item['Document Info']} appNo={appNo} preview />
+      </td>
       <td style={{ textAlign: 'center' }}>
         <div className="action-cell">
           <button className="view-button" onClick={onOpen} aria-label="View full details" title="View Full Details">&#128065;</button>
@@ -571,17 +586,17 @@ function DocumentLinks({ documents, appNo, preview = false }) {
   if (!Array.isArray(documents) || !documents.length) return '-'
   const visible = preview ? documents.slice(0, 2) : documents
   return (
-    <>
+    <div className="pdf-docs-wrap">
       {visible.map((document) => {
         const filename = document.FileName?.endsWith('.pdf') ? document.FileName : `${document.FileName}.pdf`
         return (
-          <a className="pdf-link" key={filename} href={`/api/download/pdf/${encodeURIComponent(appNo)}/${encodeURIComponent(filename)}`} target="_blank" rel="noreferrer">
+          <a className="pdf-link" key={filename} href={`/api/download/pdf/${encodeURIComponent(appNo)}/${encodeURIComponent(filename)}`} target="_blank" rel="noreferrer" title={document.FileName || 'Document'}>
             ▣ {document.FileName || 'Document'}
           </a>
         )
       })}
       {preview && documents.length > visible.length && <span className="pdf-more">+{documents.length - visible.length} more in details</span>}
-    </>
+    </div>
   )
 }
 
