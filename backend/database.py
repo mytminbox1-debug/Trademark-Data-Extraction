@@ -288,15 +288,16 @@ def save_trademark_records(records: list, username: str = "") -> None:
 
 
 def clear_user_data(username: str) -> None:
-    """Clear all queue items and records for a specific user."""
+    """Permanently delete all queue items and trademark records for a specific user."""
     with SessionLocal.begin() as session:
-        session.query(QueueItem).filter(QueueItem.requested_by == username).update({QueueItem.status: "Pending"})
+        session.query(QueueItem).filter(QueueItem.requested_by == username).delete()
         session.query(TrademarkRecord).filter(TrademarkRecord.requested_by == username).delete()
 
 
 def clear_all_data() -> None:
+    """Permanently delete all queue items and trademark records."""
     with SessionLocal.begin() as session:
-        session.query(QueueItem).update({QueueItem.status: "Pending"})
+        session.query(QueueItem).delete()
         session.query(TrademarkRecord).delete()
 
 
