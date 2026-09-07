@@ -417,19 +417,6 @@ function Dashboard({ user, onLogout }) {
               </div>
             </div>
           </div>
-        ) : status.total > 0 && status.completed >= status.total && status.completed > 0 ? (
-          <div className="active-scraper-banner completed">
-            <div className="banner-header">
-              <div className="banner-title">
-                <span className="completed-dot" />
-                <span>Extraction Complete: <strong>All {status.completed} Record(s) Extracted Successfully</strong></span>
-              </div>
-              <span className="banner-step-badge completed-badge">✓ Batch Completed</span>
-            </div>
-            <div className="banner-progress-track">
-              <div className="banner-progress-bar static-complete" />
-            </div>
-          </div>
         ) : null}
 
         <div className="results-toolbar">
