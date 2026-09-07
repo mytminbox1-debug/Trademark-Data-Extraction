@@ -228,7 +228,7 @@ def run_scraping_worker(generation=None, username: str = ""):
             scraper_state["current_app"] = ""
         return
 
-    scraper = TrademarkScraper()
+    scraper = TrademarkScraper(username=username)
 
     for index, row in df.iterrows():
         with scraper_lock:

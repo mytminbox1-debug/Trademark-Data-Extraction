@@ -37,14 +37,18 @@ def check_stop_requested():
 
 
 class TrademarkScraper:
-    def __init__(self, session: requests.Session = None):
+    def __init__(self, session: requests.Session = None, username: str = ""):
         self.session = session or requests.Session()
+        self.username = username
         self.headers = {
             'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
             'Accept-Language': 'en-US,en;q=0.9',
             'Connection': 'keep-alive',
             'User-Agent': random.choice(USER_AGENT_POOL),
         }
+
+    def _log(self, msg: str, app_no: str = None):
+        log_message(msg, app_no=app_no, username=self.username)
 
     def _human_delay(self):
         """Small random jitter before each HTTP request to mimic human browsing."""
@@ -55,7 +59,7 @@ class TrademarkScraper:
         """Longer random delay between major scraping steps to look natural."""
         delay = random.uniform(DELAY_BETWEEN_STEPS_MIN, DELAY_BETWEEN_STEPS_MAX)
         if step_name:
-            log_message(f"[INFO] ⏳ Waiting {delay:.1f}s before {step_name}...")
+            self._log(f"[INFO] ⏳ Waiting {delay:.1f}s before {step_name}...")
         time.sleep(delay)
 
     def _ensure_session(self):
@@ -312,21 +316,18 @@ class TrademarkScraper:
                 return []
 
             doc_records = []
-            log_message(f"[INFO] 🔵 Step 5: Downloading PDF documents for #{app_no}...", app_no)
-
-            for row_no, row in enumerate(all_rows):
-                check_stop_requested()
-                if row_no == 0:
-                    continue
+            valid_rows = []
+            for row in all_rows:
                 row_sel = Selector(row)
+                if row_sel.xpath('.//th').get():
+                    continue
                 name_elem = row_sel.xpath('.//td[2]//text()').get()
-                if not name_elem or "Document description" in name_elem:
+                if not name_elem or "Document description" in name_elem or "Sr No" in name_elem:
                     continue
                 name = name_elem.strip()
                 doc_date_elem = row_sel.xpath('.//td[3]//text()').get()
                 doc_date = doc_date_elem.strip() if doc_date_elem else ""
 
-                # Look for link in td[4], td[last()], or any td
                 link_elem = (
                     row_sel.xpath('.//td[4]//a/@href').get() or
                     row_sel.xpath('.//td[last()]//a/@href').get() or
@@ -365,38 +366,82 @@ class TrademarkScraper:
                     else:
                         doc_url = f"{BASE_URL}/RegisteredTM/{link_str}"
 
+                valid_rows.append({
+                    "name": name,
+                    "date": doc_date,
+                    "url": doc_url
+                })
+
+            if not valid_rows:
+                self._log(f"[WARNING] 🟡 No valid document download links found for #{app_no}.", app_no)
+                return []
+
+            self._log(f"[INFO] 🔵 Step 5: Found {len(valid_rows)} document(s) to download for #{app_no}...", app_no)
+
+            download_dir = os.path.join(DATA_DIR, str(app_no), "documents")
+            os.makedirs(download_dir, exist_ok=True)
+
+            for doc_idx, doc_item in enumerate(valid_rows, 1):
+                check_stop_requested()
+                doc_name = doc_item["name"]
+                doc_date = doc_item["date"]
+                doc_url = doc_item["url"]
+
+                clean_filename = re.sub(r'[\\/*?:"<>|]', "_", doc_name)
+                if not clean_filename.lower().endswith(".pdf"):
+                    clean_filename += ".pdf"
+                file_path = os.path.join(download_dir, clean_filename)
+
+                self._log(f"[INFO] 📄 Downloading ({doc_idx}/{len(valid_rows)}): '{clean_filename}'...", app_no)
                 self._human_delay()
-                try:
-                    doc_res = self.session.get(doc_url, stream=True, headers=self.headers, timeout=60)
-                    if doc_res.status_code != 200 or len(doc_res.content) < 100:
-                        doc_res = self.session.post(doc_url, stream=True, headers=headers_form, timeout=60)
-                except Exception as dl_err:
-                    log_message(f"[WARNING] 🟡 Download request error: {dl_err}", app_no)
-                    continue
 
-                if doc_res.status_code == 200 and len(doc_res.content) > 100:
-                    content_type = doc_res.headers.get("Content-Type", "application/pdf").split(';')[0]
-                    clean_filename = re.sub(r'[\\/*?:"<>|]', "_", name)
-                    if not clean_filename.lower().endswith(".pdf"):
-                        clean_filename += ".pdf"
+                download_success = False
+                downloaded_bytes = 0
+                content_type = "application/pdf"
 
+                for attempt in range(1, 3):
+                    try:
+                        with self.session.get(doc_url, stream=True, headers=self.headers, timeout=(30, 180)) as doc_res:
+                            if doc_res.status_code == 200:
+                                downloaded_bytes = 0
+                                with open(file_path, "wb") as fp:
+                                    for chunk in doc_res.iter_content(chunk_size=65536):
+                                        if chunk:
+                                            fp.write(chunk)
+                                            downloaded_bytes += len(chunk)
+                                if downloaded_bytes > 500:
+                                    download_success = True
+                                    content_type = doc_res.headers.get("Content-Type", "application/pdf").split(';')[0]
+                                    break
+                            elif attempt == 1:
+                                # Fallback to POST
+                                with self.session.post(doc_url, stream=True, headers=headers_form, timeout=(30, 180)) as doc_post_res:
+                                    if doc_post_res.status_code == 200:
+                                        downloaded_bytes = 0
+                                        with open(file_path, "wb") as fp:
+                                            for chunk in doc_post_res.iter_content(chunk_size=65536):
+                                                if chunk:
+                                                    fp.write(chunk)
+                                                    downloaded_bytes += len(chunk)
+                                        if downloaded_bytes > 500:
+                                            download_success = True
+                                            content_type = doc_post_res.headers.get("Content-Type", "application/pdf").split(';')[0]
+                                            break
+                    except Exception as dl_err:
+                        self._log(f"[WARNING] 🟡 Attempt {attempt} error downloading '{clean_filename}': {dl_err}", app_no)
+                        time.sleep(2)
+
+                if download_success:
+                    mb_size = downloaded_bytes / (1024 * 1024)
+                    size_str = f"{mb_size:.1f} MB" if mb_size >= 1.0 else f"{downloaded_bytes / 1024:.0f} KB"
                     doc_records.append({
-                        "FileName": name,
+                        "FileName": doc_name,
                         "Timestamp": doc_date,
                         "Type": content_type
                     })
-
-                    download_dir = os.path.join(DATA_DIR, str(app_no), "documents")
-                    os.makedirs(download_dir, exist_ok=True)
-                    file_path = os.path.join(download_dir, clean_filename)
-
-                    with open(file_path, "wb") as fp:
-                        fp.write(doc_res.content)
-
-                    msg = f"[SUCCESS] 🟢 Downloaded PDF Document for #{app_no}: '{clean_filename}' ({len(doc_res.content)} bytes)"
-                    log_message(msg, str(app_no))
+                    self._log(f"[SUCCESS] 🟢 Downloaded ({doc_idx}/{len(valid_rows)}): '{clean_filename}' ({size_str})", app_no)
                 else:
-                    log_message(f"[WARNING] 🟡 PDF download failed for #{app_no} - Status: {doc_res.status_code} URL: {doc_url}", app_no)
+                    self._log(f"[WARNING] 🟡 Failed to download '{clean_filename}' for #{app_no}", app_no)
 
             return doc_records
 
@@ -404,7 +449,7 @@ class TrademarkScraper:
             if "paused" in str(e):
                 raise e
             msg = f"[WARNING] 🟡 Failed to extract documents for #{app_no}: {e}"
-            log_message(msg, str(app_no))
+            self._log(msg, str(app_no))
             return []
 
     def scrape_trademark(self, app_no: str) -> dict:
