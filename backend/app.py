@@ -19,6 +19,7 @@ from backend.database import (
     clear_user_data, get_queue_counts, get_record_counts,
     init_db, load_queue_dataframe, save_queue_dataframe, load_trademark_records,
     save_trademark_records, verify_user, create_user,
+    add_activity_log, get_activity_logs, clear_activity_logs,
 )
 from backend.trademark_scraper import TrademarkScraper
 
@@ -79,6 +80,9 @@ def log_message(msg: str, app_no: str = None, username: str = ""):
             if log_key not in app_logs:
                 app_logs[log_key] = []
             app_logs[log_key].append(formatted)
+
+    if username:
+        add_activity_log(username, formatted)
 
 
 # ---- Authentication Helpers ----
@@ -318,7 +322,10 @@ def get_status():
 
     with scraper_lock:
         state = scraper_state.copy()
-        user_log_list = list(scraper_state.get("logs", {}).get(username, []))
+        user_mem_logs = list(scraper_state.get("logs", {}).get(username, []))
+
+    db_logs = get_activity_logs(username, limit=50)
+    user_log_list = db_logs if db_logs else user_mem_logs
 
     total_count, queue_completed_count = get_queue_counts(username)
     completed_count, pdf_count = get_record_counts(username)
@@ -342,6 +349,7 @@ def clear_logs():
     username = get_current_username()
     with scraper_lock:
         scraper_state["logs"][username] = []
+    clear_activity_logs(username)
     return jsonify({"success": True, "message": "Activity logs cleared."})
 
 

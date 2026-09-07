@@ -47,6 +47,15 @@ class TrademarkRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
 
+class ActivityLog(Base):
+    __tablename__ = "activity_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    username: Mapped[str] = mapped_column(String(64), default="", index=True)
+    message: Mapped[str] = mapped_column(String(512), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
+
+
 # Configure SQLAlchemy Engine
 if DATABASE_URL.startswith("sqlite"):
     engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
@@ -288,10 +297,11 @@ def save_trademark_records(records: list, username: str = "") -> None:
 
 
 def clear_user_data(username: str) -> None:
-    """Permanently delete all queue items and trademark records for a specific user."""
+    """Permanently delete all queue items, trademark records, and logs for a specific user."""
     with SessionLocal.begin() as session:
         session.query(QueueItem).filter(QueueItem.requested_by == username).delete()
         session.query(TrademarkRecord).filter(TrademarkRecord.requested_by == username).delete()
+        session.query(ActivityLog).filter(ActivityLog.username == username).delete()
 
 
 def clear_all_data() -> None:
@@ -299,6 +309,47 @@ def clear_all_data() -> None:
     with SessionLocal.begin() as session:
         session.query(QueueItem).delete()
         session.query(TrademarkRecord).delete()
+        session.query(ActivityLog).delete()
+
+
+def add_activity_log(username: str, message: str) -> None:
+    """Persist an activity log message to the database for this user."""
+    if not username or not message:
+        return
+    try:
+        with SessionLocal.begin() as session:
+            session.add(ActivityLog(username=username, message=str(message)[:510]))
+    except Exception:
+        pass
+
+
+def get_activity_logs(username: str, limit: int = 50) -> list[str]:
+    """Retrieve the most recent activity logs for this user in chronological order."""
+    if not username:
+        return []
+    try:
+        with SessionLocal() as session:
+            query = (
+                select(ActivityLog.message)
+                .where(ActivityLog.username == username)
+                .order_by(ActivityLog.id.desc())
+                .limit(limit)
+            )
+            rows = session.scalars(query).all()
+            return list(reversed(rows))
+    except Exception:
+        return []
+
+
+def clear_activity_logs(username: str) -> None:
+    """Clear all activity logs for a specific user."""
+    if not username:
+        return
+    try:
+        with SessionLocal.begin() as session:
+            session.query(ActivityLog).filter(ActivityLog.username == username).delete()
+    except Exception:
+        pass
 
 
 def _migrate_file_data_once() -> None:
