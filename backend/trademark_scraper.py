@@ -3,7 +3,9 @@ import re
 import html
 import time
 import random
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import requests
+from requests.adapters import HTTPAdapter
 from parsel import Selector
 from backend.config import (
     BASE_URL, DATA_DIR,
@@ -39,6 +41,10 @@ def check_stop_requested():
 class TrademarkScraper:
     def __init__(self, session: requests.Session = None, username: str = ""):
         self.session = session or requests.Session()
+        # High performance connection pool for fast concurrent downloads
+        adapter = HTTPAdapter(pool_connections=20, pool_maxsize=20, max_retries=2)
+        self.session.mount('https://', adapter)
+        self.session.mount('http://', adapter)
         self.username = username
         self.headers = {
             'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
@@ -64,7 +70,7 @@ class TrademarkScraper:
 
     def _ensure_session(self):
         check_stop_requested()
-        load_or_refresh_cookies(self.session, self.headers)
+        load_or_refresh_cookies(self.session, self.headers, username=self.username)
 
     def select_search_mode(self):
         """
@@ -376,72 +382,32 @@ class TrademarkScraper:
                 self._log(f"[WARNING] 🟡 No valid document download links found for #{app_no}.", app_no)
                 return []
 
-            self._log(f"[INFO] 🔵 Step 5: Found {len(valid_rows)} document(s) to download for #{app_no}...", app_no)
-
             download_dir = os.path.join(DATA_DIR, str(app_no), "documents")
             os.makedirs(download_dir, exist_ok=True)
 
-            for doc_idx, doc_item in enumerate(valid_rows, 1):
-                check_stop_requested()
-                doc_name = doc_item["name"]
-                doc_date = doc_item["date"]
-                doc_url = doc_item["url"]
+            self._log(f"[INFO] 🔵 Step 5: Fast parallel downloading {len(valid_rows)} document(s) for #{app_no}...", app_no)
 
-                clean_filename = re.sub(r'[\\/*?:"<>|]', "_", doc_name)
-                if not clean_filename.lower().endswith(".pdf"):
-                    clean_filename += ".pdf"
-                file_path = os.path.join(download_dir, clean_filename)
+            doc_records = []
+            max_workers = min(len(valid_rows), 5) if len(valid_rows) > 0 else 1
 
-                self._log(f"[INFO] 📄 Downloading ({doc_idx}/{len(valid_rows)}): '{clean_filename}'...", app_no)
-                self._human_delay()
-
-                download_success = False
-                downloaded_bytes = 0
-                content_type = "application/pdf"
-
-                for attempt in range(1, 3):
+            with ThreadPoolExecutor(max_workers=max_workers) as executor:
+                futures = {
+                    executor.submit(self._download_single_document, doc_item, download_dir, app_no, headers_form): doc_item
+                    for doc_item in valid_rows
+                }
+                for future in as_completed(futures):
                     try:
-                        with self.session.get(doc_url, stream=True, headers=self.headers, timeout=(30, 180)) as doc_res:
-                            if doc_res.status_code == 200:
-                                downloaded_bytes = 0
-                                with open(file_path, "wb") as fp:
-                                    for chunk in doc_res.iter_content(chunk_size=65536):
-                                        if chunk:
-                                            fp.write(chunk)
-                                            downloaded_bytes += len(chunk)
-                                if downloaded_bytes > 500:
-                                    download_success = True
-                                    content_type = doc_res.headers.get("Content-Type", "application/pdf").split(';')[0]
-                                    break
-                            elif attempt == 1:
-                                # Fallback to POST
-                                with self.session.post(doc_url, stream=True, headers=headers_form, timeout=(30, 180)) as doc_post_res:
-                                    if doc_post_res.status_code == 200:
-                                        downloaded_bytes = 0
-                                        with open(file_path, "wb") as fp:
-                                            for chunk in doc_post_res.iter_content(chunk_size=65536):
-                                                if chunk:
-                                                    fp.write(chunk)
-                                                    downloaded_bytes += len(chunk)
-                                        if downloaded_bytes > 500:
-                                            download_success = True
-                                            content_type = doc_post_res.headers.get("Content-Type", "application/pdf").split(';')[0]
-                                            break
-                    except Exception as dl_err:
-                        self._log(f"[WARNING] 🟡 Attempt {attempt} error downloading '{clean_filename}': {dl_err}", app_no)
-                        time.sleep(2)
+                        record = future.result()
+                        if record:
+                            doc_records.append(record)
+                    except Exception as ex:
+                        if "paused" in str(ex) or "ScraperStoppedException" in type(ex).__name__:
+                            raise ex
+                        self._log(f"[WARNING] 🟡 Document download worker error: {ex}", app_no)
 
-                if download_success:
-                    mb_size = downloaded_bytes / (1024 * 1024)
-                    size_str = f"{mb_size:.1f} MB" if mb_size >= 1.0 else f"{downloaded_bytes / 1024:.0f} KB"
-                    doc_records.append({
-                        "FileName": doc_name,
-                        "Timestamp": doc_date,
-                        "Type": content_type
-                    })
-                    self._log(f"[SUCCESS] 🟢 Downloaded ({doc_idx}/{len(valid_rows)}): '{clean_filename}' ({size_str})", app_no)
-                else:
-                    self._log(f"[WARNING] 🟡 Failed to download '{clean_filename}' for #{app_no}", app_no)
+            # Preserve chronological/table order in final document list
+            url_order = {item["url"]: idx for idx, item in enumerate(valid_rows)}
+            doc_records.sort(key=lambda r: url_order.get(r.get("Url", ""), 0))
 
             return doc_records
 
@@ -451,6 +417,89 @@ class TrademarkScraper:
             msg = f"[WARNING] 🟡 Failed to extract documents for #{app_no}: {e}"
             self._log(msg, str(app_no))
             return []
+
+    def _download_single_document(self, doc_item: dict, download_dir: str, app_no: str, headers_form: dict) -> dict:
+        """
+        High-speed single document downloader using 1MB memory buffer and connection pooling.
+        """
+        check_stop_requested()
+        doc_name = doc_item["name"]
+        doc_date = doc_item["date"]
+        doc_url = doc_item["url"]
+
+        clean_filename = re.sub(r'[\\/*?:"<>|]', "_", doc_name)
+        if not clean_filename.lower().endswith(".pdf"):
+            clean_filename += ".pdf"
+        file_path = os.path.join(download_dir, clean_filename)
+
+        # Skip re-downloading if already present and valid
+        if os.path.exists(file_path) and os.path.getsize(file_path) > 1000:
+            mb_size = os.path.getsize(file_path) / (1024 * 1024)
+            size_str = f"{mb_size:.1f} MB" if mb_size >= 1.0 else f"{os.path.getsize(file_path) / 1024:.0f} KB"
+            self._log(f"[INFO] 📄 Already downloaded: '{clean_filename}' ({size_str})", app_no)
+            return {
+                "FileName": doc_name,
+                "Timestamp": doc_date,
+                "Type": "application/pdf",
+                "Url": doc_url
+            }
+
+        self._log(f"[INFO] 📄 Downloading: '{clean_filename}'...", app_no)
+        download_success = False
+        downloaded_bytes = 0
+        content_type = "application/pdf"
+
+        # 1MB chunk size reduces syscall overhead significantly on large files
+        chunk_size = 1048576
+
+        for attempt in range(1, 3):
+            try:
+                check_stop_requested()
+                with self.session.get(doc_url, stream=True, headers=self.headers, timeout=(15, 60)) as doc_res:
+                    if doc_res.status_code == 200:
+                        downloaded_bytes = 0
+                        with open(file_path, "wb") as fp:
+                            for chunk in doc_res.iter_content(chunk_size=chunk_size):
+                                if chunk:
+                                    fp.write(chunk)
+                                    downloaded_bytes += len(chunk)
+                        if downloaded_bytes > 500:
+                            download_success = True
+                            content_type = doc_res.headers.get("Content-Type", "application/pdf").split(';')[0]
+                            break
+                    elif attempt == 1:
+                        # Fallback to POST
+                        with self.session.post(doc_url, stream=True, headers=headers_form, timeout=(15, 60)) as doc_post_res:
+                            if doc_post_res.status_code == 200:
+                                downloaded_bytes = 0
+                                with open(file_path, "wb") as fp:
+                                    for chunk in doc_post_res.iter_content(chunk_size=chunk_size):
+                                        if chunk:
+                                            fp.write(chunk)
+                                            downloaded_bytes += len(chunk)
+                                if downloaded_bytes > 500:
+                                    download_success = True
+                                    content_type = doc_post_res.headers.get("Content-Type", "application/pdf").split(';')[0]
+                                    break
+            except Exception as dl_err:
+                if "paused" in str(dl_err) or "ScraperStoppedException" in type(dl_err).__name__:
+                    raise dl_err
+                self._log(f"[WARNING] 🟡 Attempt {attempt} error downloading '{clean_filename}': {dl_err}", app_no)
+                time.sleep(1)
+
+        if download_success:
+            mb_size = downloaded_bytes / (1024 * 1024)
+            size_str = f"{mb_size:.1f} MB" if mb_size >= 1.0 else f"{downloaded_bytes / 1024:.0f} KB"
+            self._log(f"[SUCCESS] 🟢 Downloaded: '{clean_filename}' ({size_str})", app_no)
+            return {
+                "FileName": doc_name,
+                "Timestamp": doc_date,
+                "Type": content_type,
+                "Url": doc_url
+            }
+        else:
+            self._log(f"[WARNING] 🟡 Failed to download '{clean_filename}' for #{app_no}", app_no)
+            return None
 
     def scrape_trademark(self, app_no: str) -> dict:
         """

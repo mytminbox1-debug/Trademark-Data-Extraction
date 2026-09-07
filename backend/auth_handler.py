@@ -20,7 +20,7 @@ def log_message(msg: str, app_no: str = None, username: str = ""):
         pass
 
 
-def get_otp_from_gmail(timeout=IMAP_TIMEOUT_SECONDS, min_time=None) -> str:
+def get_otp_from_gmail(timeout=IMAP_TIMEOUT_SECONDS, min_time=None, username: str = "") -> str:
     """
     Fetches fresh OTP from Gmail inbox via IMAP protocol.
     Filters out stale emails received prior to min_time timestamp.
@@ -34,7 +34,7 @@ def get_otp_from_gmail(timeout=IMAP_TIMEOUT_SECONDS, min_time=None) -> str:
     if not EMAIL or not clean_password:
         return ""
 
-    log_message("[INFO] 🔵 Auto-fetching fresh OTP from Gmail inbox...")
+    log_message("[INFO] 🔵 Auto-fetching fresh OTP from Gmail inbox...", username=username)
 
     while time.time() - start_time < timeout:
         elapsed = int(time.time() - start_time)
@@ -60,36 +60,37 @@ def get_otp_from_gmail(timeout=IMAP_TIMEOUT_SECONDS, min_time=None) -> str:
 
                     if otp_match:
                         otp_code = otp_match.group()
-                        log_message(f"[SUCCESS] 🟢 Fresh OTP Auto-Fetched from Gmail: {otp_code}")
+                        log_message(f"[SUCCESS] 🟢 Fresh OTP Auto-Fetched from Gmail: {otp_code}", username=username)
                         return otp_code
         except Exception as e:
-            log_message(f"[WARNING] 🟡 Gmail IMAP Error: {e}")
+            log_message(f"[WARNING] 🟡 Gmail IMAP Error: {e}", username=username)
             break
 
-        log_message(f"[INFO] 🔵 Waiting for fresh OTP in Gmail inbox... ({elapsed}s/{timeout}s)")
+        log_message(f"[INFO] 🔵 Waiting for fresh OTP in Gmail inbox... ({elapsed}s/{timeout}s)", username=username)
         time.sleep(3)
 
     return ""
 
 
-def login(session: requests.Session) -> dict:
+def login(session: requests.Session, username: str = "", retry_count: int = 0, max_retries: int = 3) -> dict:
     """
     Performs pure REST API authentication with IP India OTP portal.
     Exchanges credentials/CAPTCHA for TabToken and session cookies.
+    Automatically handles IP India rate limits and unclean logout cooldowns.
     """
     headers = {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
     }
 
     try:
-        log_message("[INFO] 🔵 [Step 1/5] Initializing HTTP Session & Cookies...")
+        log_message("[INFO] 🔵 [Step 1/5] Initializing HTTP Session & Cookies...", username=username)
         session.get(BASE_URL, headers=headers, timeout=10)
 
-        log_message("[INFO] 🔵 [Step 2/5] Fetching Arithmetic CAPTCHA...")
+        log_message("[INFO] 🔵 [Step 2/5] Fetching Arithmetic CAPTCHA...", username=username)
         r_cap = session.get(f"{BASE_URL}/Otp/GetCaptcha", headers=headers, timeout=10)
         captcha_q = r_cap.json()["question"]
         captcha_ans = solve_math_captcha(captcha_q)
-        log_message(f"[INFO] 🔵 CAPTCHA Question: '{captcha_q}' -> Solved Answer: {captcha_ans}")
+        log_message(f"[INFO] 🔵 CAPTCHA Question: '{captcha_q}' -> Solved Answer: {captcha_ans}", username=username)
 
         has_mobile = bool(MOBILE and len(str(MOBILE).strip()) == 10)
         has_email = bool(EMAIL and "@" in str(EMAIL))
@@ -98,7 +99,7 @@ def login(session: requests.Session) -> dict:
         identifier_mobile = str(MOBILE).strip() if (has_mobile and not has_email) else None
         target_desc = f"Mobile ({identifier_mobile})" if identifier_mobile else f"Email ({identifier_email})"
 
-        log_message(f"[INFO] 🔵 [Step 3/5] Requesting OTP from IP India API for {target_desc}...")
+        log_message(f"[INFO] 🔵 [Step 3/5] Requesting OTP from IP India API for {target_desc}...", username=username)
         send_otp_time = time.time()
         payload_send = {
             "Email": identifier_email,
@@ -115,27 +116,47 @@ def login(session: requests.Session) -> dict:
         res_send = r_send.json()
 
         if not res_send.get("success"):
-            log_message(f"[WARNING] 🟡 Send OTP Response: {res_send.get('message')}")
-            if res_send.get("waitTime") is not None:
-                sleep_sec = max(res_send["waitTime"], 3)
-                log_message(f"[INFO] 🔵 IP India portal rate limit active. Waiting {sleep_sec}s...")
-                time.sleep(sleep_sec)
-                return login(session)
+            err_msg = res_send.get("message", "")
+            log_message(f"[WARNING] 🟡 Send OTP Response: {err_msg}", username=username)
+
+            # Detect cooldown / wait time from API response or message text
+            sleep_sec = 0
+            if res_send.get("waitTime") is not None and int(res_send["waitTime"]) > 0:
+                sleep_sec = max(int(res_send["waitTime"]), 3)
+            else:
+                m = re.search(r"(\d+)\s*sec", err_msg, re.IGNORECASE)
+                if m:
+                    sleep_sec = int(m.group(1)) + 3
+                elif "already logged in" in err_msg.lower() or "previous logout" in err_msg.lower():
+                    sleep_sec = 92
+
+            if sleep_sec > 0 and retry_count < max_retries:
+                log_message(f"[INFO] ⏳ IP India portal cooldown active ({sleep_sec}s). Waiting before retrying login (attempt {retry_count + 1}/{max_retries})...", username=username)
+                for _ in range(sleep_sec):
+                    try:
+                        from backend.app import check_stop_requested
+                        check_stop_requested()
+                    except Exception as ex:
+                        if "paused" in str(ex) or "ScraperStoppedException" in type(ex).__name__:
+                            raise ex
+                    time.sleep(1)
+                return login(session, username=username, retry_count=retry_count + 1, max_retries=max_retries)
+
             return {}
 
-        log_message(f"[SUCCESS] 🟢 OTP sent successfully to {target_desc}.")
+        log_message(f"[SUCCESS] 🟢 OTP sent successfully to {target_desc}.", username=username)
 
-        log_message("[INFO] 🔵 [Step 4/5] Retrieving OTP...")
-        otp = get_otp_from_gmail(timeout=25, min_time=send_otp_time) if identifier_email else ""
+        log_message("[INFO] 🔵 [Step 4/5] Retrieving OTP...", username=username)
+        otp = get_otp_from_gmail(timeout=25, min_time=send_otp_time, username=username) if identifier_email else ""
 
         # FALLBACK: If Email IMAP times out and Mobile number is present, request Mobile SMS OTP
         if not otp and identifier_email and has_mobile:
             mobile_num = str(MOBILE).strip()
-            log_message(f"[INFO] 🔵 Email OTP timeout. Triggering Mobile SMS Fallback to ({mobile_num})...")
-            
+            log_message(f"[INFO] 🔵 Email OTP timeout. Triggering Mobile SMS Fallback to ({mobile_num})...", username=username)
+
             r_cap_fb = session.get(f"{BASE_URL}/Otp/GetCaptcha", headers=headers, timeout=10)
             ans_fb = solve_math_captcha(r_cap_fb.json()["question"])
-            
+
             r_send_fb = session.post(
                 f"{BASE_URL}/Otp/SendOtp",
                 json={"Email": None, "Mobile": mobile_num, "CaptchaAnswer": int(ans_fb)},
@@ -146,13 +167,13 @@ def login(session: requests.Session) -> dict:
                 identifier_email = None
                 identifier_mobile = mobile_num
                 target_desc = f"Mobile SMS ({mobile_num})"
-                log_message(f"[SUCCESS] 🟢 Fallback OTP sent to Mobile SMS ({mobile_num}).")
+                log_message(f"[SUCCESS] 🟢 Fallback OTP sent to Mobile SMS ({mobile_num}).", username=username)
 
         if not otp:
-            log_message(f"[ERROR] 🔴 OTP not received for {target_desc}.")
+            log_message(f"[ERROR] 🔴 OTP not received for {target_desc}.", username=username)
             return {}
 
-        log_message(f"[INFO] 🔵 [Step 5/5] Verifying OTP Code: '{otp}'...")
+        log_message(f"[INFO] 🔵 [Step 5/5] Verifying OTP Code: '{otp}'...", username=username)
         payload_verify = {
             "Email": identifier_email,
             "Mobile": identifier_mobile,
@@ -167,11 +188,11 @@ def login(session: requests.Session) -> dict:
         res_verify = r_verify.json()
 
         if not res_verify.get("success"):
-            log_message(f"[ERROR] 🔴 OTP Verification Failed: {res_verify.get('message')}")
+            log_message(f"[ERROR] 🔴 OTP Verification Failed: {res_verify.get('message')}", username=username)
             return {}
 
         tab_token = res_verify.get("tabToken", "")
-        log_message("[SUCCESS] 🟢 Verification Successful! Tab Token received from IP India.")
+        log_message("[SUCCESS] 🟢 Verification Successful! Tab Token received from IP India.", username=username)
 
         session.get(f"{BASE_URL}/TradeMarkApplication/ViewRegistered", headers=headers, timeout=10)
 
@@ -187,15 +208,17 @@ def login(session: requests.Session) -> dict:
         with open(COOKIES_FILE, "w", encoding='utf-8') as fp:
             json.dump(cookies_data, fp, ensure_ascii=False, indent=4)
 
-        log_message("[SUCCESS] 🟢 Fresh session cookies extracted and saved!")
+        log_message("[SUCCESS] 🟢 Fresh session cookies extracted and saved!", username=username)
         return cookies_dict
 
     except Exception as e:
-        log_message(f"[ERROR] 🔴 Exception during pure REST login: {e}")
+        if "paused" in str(e) or "ScraperStoppedException" in type(e).__name__:
+            raise e
+        log_message(f"[ERROR] 🔴 Exception during pure REST login: {e}", username=username)
         return {}
 
 
-def load_or_refresh_cookies(session: requests.Session, global_headers: dict) -> dict:
+def load_or_refresh_cookies(session: requests.Session, global_headers: dict, username: str = "") -> dict:
     """
     Loads active session cookies from cookies.json or triggers login() if expired.
     Updates session cookie jar and global headers with TabToken.
@@ -214,8 +237,8 @@ def load_or_refresh_cookies(session: requests.Session, global_headers: dict) -> 
                 global_headers['Tab-Token'] = old_cookies.get('TabToken', '')
                 return old_cookies
 
-        log_message("[INFO] 🔵 Session cookies expired or missing. Initializing fresh authentication...")
-        new_cookies = login(session)
+        log_message("[INFO] 🔵 Session cookies expired or missing. Initializing fresh authentication...", username=username)
+        new_cookies = login(session, username=username)
         if not new_cookies:
             raise ValueError("login() failed to return valid session cookies.")
 
@@ -225,5 +248,7 @@ def load_or_refresh_cookies(session: requests.Session, global_headers: dict) -> 
         return new_cookies
 
     except Exception as e:
-        log_message(f"[ERROR] 🔴 Session cookie management error: {e}")
+        if "paused" in str(e) or "ScraperStoppedException" in type(e).__name__:
+            raise e
+        log_message(f"[ERROR] 🔴 Session cookie management error: {e}", username=username)
         raise e
