@@ -381,13 +381,13 @@ function Dashboard({ user, onLogout }) {
       </aside>
 
       <main className="panel results-panel">
-        {/* Live Active Scraper Progress Card */}
-        {status.is_running && (
+        {/* Continuous Live Extraction Progress Banner (Stays continuously visible until full batch completes) */}
+        {(status.is_running || status.pending > 0 || (status.total > 0 && status.completed < status.total)) ? (
           <div className="active-scraper-banner">
             <div className="banner-header">
               <div className="banner-title">
                 <span className="live-pulse-dot" />
-                <span>Active Extraction in Progress: <strong>#{status.current_app || 'Active Task'}</strong></span>
+                <span>Active Extraction in Progress: <strong>#{status.current_app || (status.pending > 0 ? 'Queue Processing...' : 'Active Task')}</strong></span>
               </div>
               <span className="banner-step-badge">{status.current_step || 'Processing...'}</span>
             </div>
@@ -417,7 +417,20 @@ function Dashboard({ user, onLogout }) {
               </div>
             </div>
           </div>
-        )}
+        ) : status.total > 0 && status.completed >= status.total && status.completed > 0 ? (
+          <div className="active-scraper-banner completed">
+            <div className="banner-header">
+              <div className="banner-title">
+                <span className="completed-dot" />
+                <span>Extraction Complete: <strong>All {status.completed} Record(s) Extracted Successfully</strong></span>
+              </div>
+              <span className="banner-step-badge completed-badge">✓ Batch Completed</span>
+            </div>
+            <div className="banner-progress-track">
+              <div className="banner-progress-bar static-complete" />
+            </div>
+          </div>
+        ) : null}
 
         <div className="results-toolbar">
           <div>
