@@ -175,8 +175,49 @@ def _auto_migrate() -> None:
 
 
 def _seed_env_users() -> None:
-    """Create users from .env USER_1, USER_2, etc."""
-    is_first = True
+    """Ensure dedicated admin user and seed any .env users."""
+    # 1. Guarantee dedicated admin account
+    default_admin_user = os.getenv("ADMIN_USERNAME", "admin").strip()
+    default_admin_pass = os.getenv("ADMIN_PASSWORD", "admin@1234").strip()
+    admin_hashed = bcrypt.hashpw(default_admin_pass.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+
+    try:
+        with SessionLocal.begin() as session:
+            admin_user = session.scalar(select(User).where(User.username == default_admin_user))
+            if admin_user:
+                admin_user.is_admin = True
+                admin_user.scrape_limit = 0
+                admin_user.is_active = True
+                admin_user.password_hash = admin_hashed
+                admin_user.full_name = "System Administrator"
+            else:
+                session.add(User(
+                    username=default_admin_user,
+                    password_hash=admin_hashed,
+                    full_name="System Administrator",
+                    is_admin=True,
+                    scrape_limit=0,
+                    is_active=True
+                ))
+            print(f"[INFO] Guaranteed dedicated admin user '{default_admin_user}'")
+    except Exception as e:
+        print(f"[WARN] Error creating/updating admin user: {e}")
+
+    # 2. Also promote any existing first user / 'aman' to admin
+    try:
+        with SessionLocal.begin() as session:
+            first_user = session.scalar(select(User).order_by(User.id).limit(1))
+            if first_user:
+                first_user.is_admin = True
+                first_user.scrape_limit = 0
+            aman_user = session.scalar(select(User).where(User.username.ilike("aman%")))
+            if aman_user:
+                aman_user.is_admin = True
+                aman_user.scrape_limit = 0
+    except Exception:
+        pass
+
+    # 3. Seed users from .env USER_1, USER_2, etc.
     for key in ("USER_1", "USER_2", "USER_3", "USER_4", "USER_5"):
         raw = os.getenv(key, "")
         if not raw:
@@ -191,16 +232,6 @@ def _seed_env_users() -> None:
         with SessionLocal() as session:
             existing = session.scalar(select(User).where(User.username == username))
             if existing:
-                if is_first and not existing.is_admin:
-                    try:
-                        with SessionLocal.begin() as update_session:
-                            u = update_session.get(User, existing.id)
-                            if u:
-                                u.is_admin = True
-                                u.scrape_limit = 0
-                    except Exception:
-                        pass
-                is_first = False
                 continue
 
         hashed = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
@@ -209,30 +240,11 @@ def _seed_env_users() -> None:
                 username=username,
                 password_hash=hashed,
                 full_name=full_name,
-                is_admin=is_first,
-                scrape_limit=0 if is_first else 100,
+                is_admin=(key == "USER_1"),
+                scrape_limit=0 if key == "USER_1" else 100,
                 is_active=True
             ))
-        is_first = False
         print(f"[INFO] Created user '{username}' ({full_name})")
-
-    # If database has 0 users, create a default admin user
-    with SessionLocal() as session:
-        user_count = session.scalar(select(func.count(User.id)))
-        if user_count == 0:
-            default_user = os.getenv("ADMIN_USERNAME", "admin")
-            default_pass = os.getenv("ADMIN_PASSWORD", "admin123")
-            hashed = bcrypt.hashpw(default_pass.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
-            session.add(User(
-                username=default_user,
-                password_hash=hashed,
-                full_name="Admin User",
-                is_admin=True,
-                scrape_limit=0,
-                is_active=True
-            ))
-            session.commit()
-            print(f"[INFO] Created default admin user '{default_user}'")
 
 
 def verify_user(username: str, password: str):

@@ -363,6 +363,11 @@ function Dashboard({ user, onLogout, onOpenAdmin }) {
       </div>
 
       <div className="top-actions">
+        {user.is_admin && (
+          <button className="admin-portal-main-btn" onClick={onOpenAdmin} title="Open Admin Control Panel">
+            ⚙ Admin Dashboard
+          </button>
+        )}
         <button className="warning" onClick={clearData}>▣ Clear All Data</button>
         <button disabled={!results.length} onClick={() => exportData('excel')}>▤ Export Excel</button>
         <button className="outline" disabled={!results.length} onClick={() => exportData('json')}>{'{ }'} Export JSON</button>
