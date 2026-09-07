@@ -145,6 +145,7 @@ function Dashboard({ user, onLogout }) {
   const [numbers, setNumbers] = useState('')
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState(null)
+  const [selectedApps, setSelectedApps] = useState(new Set())
   const [terminalOpen, setTerminalOpen] = useState(false)
   const fileInput = useRef(null)
 
@@ -197,27 +198,96 @@ function Dashboard({ user, onLogout }) {
     if (!window.confirm('Are you sure you want to clear all data?')) return
     await fetch('/api/scrape/clear', { method: 'POST' })
     setResults([])
+    setSelectedApps(new Set())
     await refreshStatus()
     await refreshResults()
   }
   async function clearLogs() {
     setStatus((current) => ({ ...current, logs: [] }))
   }
-  async function exportData(format) {
-    if (!results.length) return window.alert('Warning: No trademark data is available to export.')
-    if (!window.confirm(`Export ${results.length} record(s) to ${format.toUpperCase()}?`)) return
+
+  const filtered = useMemo(() => results.filter((item) => !query.trim() || Object.values(item).some((value) => String(value).toLowerCase().includes(query.toLowerCase()))), [results, query])
+
+  function toggleSelectAll() {
+    const visibleNos = filtered.map((i) => String(i['Application Number'] || '')).filter(Boolean)
+    const allSelected = visibleNos.length > 0 && visibleNos.every((n) => selectedApps.has(n))
+    if (allSelected) {
+      setSelectedApps(new Set())
+    } else {
+      setSelectedApps(new Set(visibleNos))
+    }
+  }
+
+  function toggleSelectRow(appNo) {
+    setSelectedApps((prev) => {
+      const next = new Set(prev)
+      if (next.has(appNo)) next.delete(appNo)
+      else next.add(appNo)
+      return next
+    })
+  }
+
+  function clearSelection() {
+    setSelectedApps(new Set())
+  }
+
+  async function exportData(format, onlySelected = false) {
+    const targetApps = onlySelected ? Array.from(selectedApps) : []
+    if (onlySelected && !targetApps.length) {
+      return window.alert('Please select at least one record using the checkboxes.')
+    }
+    if (!onlySelected && !results.length && format !== 'pdf-zip') {
+      return window.alert('Warning: No trademark data is available to export.')
+    }
+
+    let endpoint = format === 'excel' ? '/api/export/excel' : format === 'json' ? '/api/export/json' : '/api/export/pdf-zip'
+    let defaultName = format === 'excel'
+      ? (onlySelected ? `Trade_Mark_Details_Selected_${targetApps.length}.xlsx` : 'Trade_Mark_Details.xlsx')
+      : format === 'json'
+      ? (onlySelected ? `Trade_Mark_Details_Selected_${targetApps.length}.json` : 'Trade_Mark_Details.json')
+      : (onlySelected ? `Trademark_PDFs_Selected_${targetApps.length}_apps.zip` : 'Trademark_PDFs_All.zip')
+
+    let confirmMsg = onlySelected
+      ? `Export ${targetApps.length} selected record(s) to ${format.toUpperCase()}?`
+      : `Export all ${results.length} record(s) to ${format.toUpperCase()}?`
+
+    if (format === 'pdf-zip') {
+      confirmMsg = onlySelected
+        ? `Download all PDFs for ${targetApps.length} selected application(s) inside application folders as a ZIP?`
+        : `Download all available application PDFs inside per-application folders as a ZIP?`
+    }
+
+    if (!window.confirm(confirmMsg)) return
 
     try {
-      const response = await fetch(format === 'excel' ? '/api/export/excel' : '/api/export/json')
+      let response
+      if (onlySelected) {
+        response = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ application_numbers: targetApps })
+        })
+      } else {
+        response = await fetch(endpoint)
+      }
+
       if (!response.ok) {
         const error = await response.json().catch(() => ({}))
         throw new Error(error.error || `Export failed (HTTP ${response.status}).`)
       }
+
+      const disposition = response.headers.get('Content-Disposition')
+      let filename = defaultName
+      if (disposition && disposition.includes('filename=')) {
+        const match = disposition.match(/filename="?([^";]+)"?/)
+        if (match && match[1]) filename = match[1]
+      }
+
       const blob = await response.blob()
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
       link.href = url
-      link.download = format === 'excel' ? 'Trade_Mark_Details.xlsx' : 'Trade_Mark_Details.json'
+      link.download = filename
       link.click()
       URL.revokeObjectURL(url)
     } catch (error) {
@@ -225,13 +295,13 @@ function Dashboard({ user, onLogout }) {
     }
   }
 
-  const filtered = useMemo(() => results.filter((item) => !query.trim() || Object.values(item).some((value) => String(value).toLowerCase().includes(query.toLowerCase()))), [results, query])
   const columns = ['Application Number', 'Applicant Name', 'status', 'Filing Date', 'TM Applied For', 'Class', 'Requested By', 'Document Info']
   const fallbackPdfCount = results.reduce((total, item) => total + (Array.isArray(item['Document Info']) ? item['Document Info'].length : 0), 0)
   const displayTotal = status.total || results.length
   const displayCompleted = status.completed || results.length
   const displayPending = status.total ? status.pending : 0
   const displayPdfCount = status.pdf_count || fallbackPdfCount
+  const allFilteredSelected = filtered.length > 0 && filtered.every((i) => selectedApps.has(String(i['Application Number'] || '')))
 
   return <div className="app-shell">
     <header className="topbar">
@@ -247,18 +317,217 @@ function Dashboard({ user, onLogout }) {
         <button className="warning" onClick={clearData}>▣ Clear All Data</button>
         <button disabled={!results.length} onClick={() => exportData('excel')}>▤ Export Excel</button>
         <button className="outline" disabled={!results.length} onClick={() => exportData('json')}>{'{ }'} Export JSON</button>
+        <button className="pdf-zip-btn" onClick={() => exportData('pdf-zip')} title="Download all PDFs organized in application folders as a ZIP">▣ Download PDFs (ZIP)</button>
       </div>
     </header>
-    <section className="metrics"><Metric label="Total Applications" value={displayTotal} tone="blue" icon="☷" /><Metric label="Extracted Records" value={displayCompleted} tone="green" icon="✓" /><Metric label="Pending Queue" value={displayPending} tone="amber" icon="↻" /><Metric label="Downloaded PDFs" value={displayPdfCount} tone="red" icon="▣" /></section>
-    <div className="dashboard-grid"><aside className="left-column"><section className="panel input-panel"><div className="mode-switch"><button className={mode === 'single' ? 'active' : ''} onClick={() => setMode('single')}>▦ Manual Input</button><button className={mode === 'upload' ? 'active' : ''} onClick={() => setMode('upload')}>▤ Excel Upload</button></div><button className="pause" disabled={!status.is_running} onClick={stopScraping}>Ⅱ Pause Worker</button>{mode === 'single' ? <div className="input-stack"><input value={numbers} onChange={(event) => setNumbers(event.target.value)} placeholder="Application Numbers" /><button className="success" disabled={status.is_running} onClick={submitNumbers}>▶ Start Scraper</button></div> : <div className="upload-stack"><button className="dropzone" onClick={() => fileInput.current?.click()}>☁ <span>Upload Excel (.xlsx)<small>Use the "trademark Numbers" column</small></span></button><input ref={fileInput} type="file" accept=".xlsx" hidden onChange={uploadFile} /><button className="success" disabled={status.is_running} onClick={startScraping}>▶ Start Scraper</button></div>}</section><section className="panel log-panel"><div className="panel-heading"><h2>〉_ Activity Terminal</h2><button className="full-view-button" onClick={() => setTerminalOpen(true)}>Full View</button></div><div className="logs">{(status.logs || []).map((log, index) => <div key={`${log}-${index}`} className={log.includes('ERROR') ? 'error' : log.includes('SUCCESS') ? 'success-text' : ''}>{log}</div>)}</div></section></aside><main className="panel results-panel"><div className="results-toolbar"><div><h2>▦ Extracted Trademark Records</h2><p>Showing {filtered.length} of {results.length} records</p></div><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Filter by App #, Applicant, Status, User..." /></div><div className="table-scroll"><table><thead><tr>{columns.map((column) => <th key={column}>{column === 'Document Info' ? 'PDF Documents' : column === 'Requested By' ? 'Requested By' : column}</th>)}<th>Action</th></tr></thead><tbody>{!filtered.length ? <tr><td colSpan={columns.length + 1} className="empty">No matching trademark records found.</td></tr> : filtered.map((item) => <ResultRow key={item['Application Number']} item={item} columns={columns} onOpen={() => setSelected(item)} />)}</tbody></table></div></main></div>
-    {selected && <div className="modal-backdrop" onClick={() => setSelected(null)}><section className="modal" onClick={(event) => event.stopPropagation()}><div className="panel-heading"><h2>Application #{selected['Application Number']}</h2><button onClick={() => setSelected(null)}>×</button></div>{Object.entries(selected).map(([key, value]) => <div className="detail" key={key}><b>{key}</b><span>{key === 'Document Info' ? <DocumentLinks documents={value} appNo={String(selected['Application Number'] || '')} /> : typeof value === 'object' ? JSON.stringify(value) : String(value || '-')}</span></div>)}</section></div>}
-    {terminalOpen && <div className="modal-backdrop" onClick={() => setTerminalOpen(false)}><section className="modal terminal-modal" onClick={(event) => event.stopPropagation()}><div className="panel-heading"><h2>Activity Terminal — Full View</h2><div className="terminal-actions"><button onClick={clearLogs}>Clear Logs</button><button onClick={() => setTerminalOpen(false)}>×</button></div></div><div className="logs terminal-full-logs">{(status.logs || []).map((log, index) => <div key={`${log}-${index}`} className={log.includes('ERROR') ? 'error' : log.includes('SUCCESS') ? 'success-text' : ''}>{log}</div>)}</div></section></div>}
+
+    <section className="metrics">
+      <Metric label="Total Applications" value={displayTotal} tone="blue" icon="☷" />
+      <Metric label="Extracted Records" value={displayCompleted} tone="green" icon="✓" />
+      <Metric label="Pending Queue" value={displayPending} tone="amber" icon="↻" />
+      <Metric label="Downloaded PDFs" value={displayPdfCount} tone="red" icon="▣" />
+    </section>
+
+    <div className="dashboard-grid">
+      <aside className="left-column">
+        <section className="panel input-panel">
+          <div className="mode-switch">
+            <button className={mode === 'single' ? 'active' : ''} onClick={() => setMode('single')}>▦ Manual Input</button>
+            <button className={mode === 'upload' ? 'active' : ''} onClick={() => setMode('upload')}>▤ Excel Upload</button>
+          </div>
+          <button className="pause" disabled={!status.is_running} onClick={stopScraping}>Ⅱ Pause Worker</button>
+          {mode === 'single' ? (
+            <div className="input-stack">
+              <input value={numbers} onChange={(event) => setNumbers(event.target.value)} placeholder="Application Numbers" />
+              <button className="success" disabled={status.is_running} onClick={submitNumbers}>▶ Start Scraper</button>
+            </div>
+          ) : (
+            <div className="upload-stack">
+              <button className="dropzone" onClick={() => fileInput.current?.click()}>☁ <span>Upload Excel (.xlsx)<small>Use the "trademark Numbers" column</small></span></button>
+              <input ref={fileInput} type="file" accept=".xlsx" hidden onChange={uploadFile} />
+              <button className="success" disabled={status.is_running} onClick={startScraping}>▶ Start Scraper</button>
+            </div>
+          )}
+        </section>
+
+        <section className="panel log-panel">
+          <div className="panel-heading">
+            <h2>〉_ Activity Terminal</h2>
+            <button className="full-view-button" onClick={() => setTerminalOpen(true)}>Full View</button>
+          </div>
+          <div className="logs">
+            {(status.logs || []).map((log, index) => (
+              <div key={`${log}-${index}`} className={log.includes('ERROR') ? 'error' : log.includes('SUCCESS') ? 'success-text' : ''}>{log}</div>
+            ))}
+          </div>
+        </section>
+      </aside>
+
+      <main className="panel results-panel">
+        <div className="results-toolbar">
+          <div>
+            <h2>▦ Extracted Trademark Records</h2>
+            <p>Showing {filtered.length} of {results.length} records</p>
+          </div>
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Filter by App #, Applicant, Status, User..." />
+        </div>
+
+        {selectedApps.size > 0 && (
+          <div className="selection-bar">
+            <div className="selection-info">
+              ✓ <span>{selectedApps.size} item(s) selected</span>
+            </div>
+            <div className="selection-actions">
+              <button className="btn-sel-excel" onClick={() => exportData('excel', true)}>▤ Export Excel (Selected)</button>
+              <button className="btn-sel-json" onClick={() => exportData('json', true)}>{'{ }'} Export JSON (Selected)</button>
+              <button className="btn-sel-pdf" onClick={() => exportData('pdf-zip', true)}>▣ Download PDFs (Selected)</button>
+              <button className="btn-sel-clear" onClick={clearSelection}>✕ Clear</button>
+            </div>
+          </div>
+        )}
+
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th className="th-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={allFilteredSelected}
+                    onChange={toggleSelectAll}
+                    title="Select / Deselect All"
+                  />
+                </th>
+                {columns.map((column) => (
+                  <th key={column}>{column === 'Document Info' ? 'PDF Documents' : column === 'Requested By' ? 'Requested By' : column}</th>
+                ))}
+                <th style={{ textAlign: 'center' }}>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {!filtered.length ? (
+                <tr><td colSpan={columns.length + 2} className="empty">No matching trademark records found.</td></tr>
+              ) : (
+                filtered.map((item) => {
+                  const appNo = String(item['Application Number'] || '')
+                  return (
+                    <ResultRow
+                      key={appNo}
+                      item={item}
+                      columns={columns}
+                      isSelected={selectedApps.has(appNo)}
+                      onToggleSelect={() => toggleSelectRow(appNo)}
+                      onOpen={() => setSelected(item)}
+                    />
+                  )
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </main>
+    </div>
+
+    {selected && (
+      <div className="modal-backdrop" onClick={() => setSelected(null)}>
+        <section className="modal" onClick={(event) => event.stopPropagation()}>
+          <div className="panel-heading">
+            <h2>Application #{selected['Application Number']} Full Details</h2>
+            <button onClick={() => setSelected(null)}>×</button>
+          </div>
+          {Object.entries(selected).map(([key, value]) => (
+            <div className="detail" key={key}>
+              <b>{key}</b>
+              <span>{key === 'Document Info' ? <DocumentLinks documents={value} appNo={String(selected['Application Number'] || '')} /> : typeof value === 'object' ? JSON.stringify(value) : String(value || '-')}</span>
+            </div>
+          ))}
+        </section>
+      </div>
+    )}
+
+    {terminalOpen && (
+      <div className="modal-backdrop" onClick={() => setTerminalOpen(false)}>
+        <section className="modal terminal-modal" onClick={(event) => event.stopPropagation()}>
+          <div className="panel-heading">
+            <h2>Activity Terminal — Full View</h2>
+            <div className="terminal-actions">
+              <button onClick={clearLogs}>Clear Logs</button>
+              <button onClick={() => setTerminalOpen(false)}>×</button>
+            </div>
+          </div>
+          <div className="logs terminal-full-logs">
+            {(status.logs || []).map((log, index) => (
+              <div key={`${log}-${index}`} className={log.includes('ERROR') ? 'error' : log.includes('SUCCESS') ? 'success-text' : ''}>{log}</div>
+            ))}
+          </div>
+        </section>
+      </div>
+    )}
   </div>
 }
 
-function Metric({ label, value, tone, icon }) { return <div className={`metric ${tone}`}><strong>{icon}</strong><div><span>{label}</span><b>{value || 0}</b></div></div> }
-function ResultRow({ item, columns, onOpen }) { const appNo = String(item['Application Number'] || ''); return <tr>{columns.map((column) => <td key={column}>{column === 'Application Number' ? <span className="app-number">#{item[column]}</span> : column === 'Applicant Name' ? <b>{item[column] || '-'}</b> : column === 'status' ? <span className="status-pill">{item[column] || '-'}</span> : column === 'Requested By' ? <span className="requested-by-pill">{item[column] || '-'}</span> : column === 'Document Info' ? <DocumentLinks documents={item[column]} appNo={appNo} preview /> : typeof item[column] === 'object' ? JSON.stringify(item[column]) : item[column] || '-'}</td>)}<td><button className="view-button" onClick={onOpen} aria-label="View full details">&#128065;</button></td></tr> }
+function Metric({ label, value, tone, icon }) {
+  return <div className={`metric ${tone}`}><strong>{icon}</strong><div><span>{label}</span><b>{value || 0}</b></div></div>
+}
 
-function DocumentLinks({ documents, appNo, preview = false }) { if (!Array.isArray(documents) || !documents.length) return '-'; const visible = preview ? documents.slice(0, 2) : documents; return <>{visible.map((document) => { const filename = document.FileName?.endsWith('.pdf') ? document.FileName : `${document.FileName}.pdf`; return <a className="pdf-link" key={filename} href={`/api/download/pdf/${encodeURIComponent(appNo)}/${encodeURIComponent(filename)}`} target="_blank" rel="noreferrer">▣ {document.FileName || 'Document'}</a> })}{preview && documents.length > visible.length && <span className="pdf-more">+{documents.length - visible.length} more in details</span>}</> }
+function ResultRow({ item, columns, onOpen, isSelected, onToggleSelect }) {
+  const appNo = String(item['Application Number'] || '')
+  const hasPdfs = Array.isArray(item['Document Info']) && item['Document Info'].length > 0
+
+  return (
+    <tr style={{ background: isSelected ? '#eef5ff' : 'transparent' }}>
+      <td className="td-checkbox">
+        <input
+          type="checkbox"
+          checked={isSelected}
+          onChange={onToggleSelect}
+        />
+      </td>
+      {columns.map((column) => (
+        <td key={column}>
+          {column === 'Application Number' ? <span className="app-number" onClick={onOpen} style={{ cursor: 'pointer' }}>#{item[column]}</span>
+            : column === 'Applicant Name' ? <b>{item[column] || '-'}</b>
+            : column === 'status' ? <span className="status-pill">{item[column] || '-'}</span>
+            : column === 'Requested By' ? <span className="requested-by-pill">{item[column] || '-'}</span>
+            : column === 'Document Info' ? <DocumentLinks documents={item[column]} appNo={appNo} preview />
+            : typeof item[column] === 'object' ? JSON.stringify(item[column])
+            : item[column] || '-'}
+        </td>
+      ))}
+      <td style={{ textAlign: 'center' }}>
+        <div className="action-cell">
+          <button className="view-button" onClick={onOpen} aria-label="View full details" title="View Full Details">&#128065;</button>
+          {hasPdfs && (
+            <a
+              className="zip-button"
+              href={`/api/download/pdf-zip/${encodeURIComponent(appNo)}`}
+              title={`Download all PDFs for #${appNo} as ZIP (folder structure)`}
+            >
+              ▣ ZIP
+            </a>
+          )}
+        </div>
+      </td>
+    </tr>
+  )
+}
+
+function DocumentLinks({ documents, appNo, preview = false }) {
+  if (!Array.isArray(documents) || !documents.length) return '-'
+  const visible = preview ? documents.slice(0, 2) : documents
+  return (
+    <>
+      {visible.map((document) => {
+        const filename = document.FileName?.endsWith('.pdf') ? document.FileName : `${document.FileName}.pdf`
+        return (
+          <a className="pdf-link" key={filename} href={`/api/download/pdf/${encodeURIComponent(appNo)}/${encodeURIComponent(filename)}`} target="_blank" rel="noreferrer">
+            ▣ {document.FileName || 'Document'}
+          </a>
+        )
+      })}
+      {preview && documents.length > visible.length && <span className="pdf-more">+{documents.length - visible.length} more in details</span>}
+    </>
+  )
+}
 
 export default App
