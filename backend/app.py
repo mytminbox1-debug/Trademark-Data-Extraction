@@ -185,14 +185,45 @@ def save_input_df(df: pd.DataFrame, username: str):
 
 def load_output_json(username: str) -> list:
     try:
-        return load_trademark_records(username)
+        records = load_trademark_records(username)
+        if records:
+            return records
+        # If no user-specific records, fallback to all records in DB
+        all_records = load_trademark_records("")
+        if all_records:
+            return all_records
     except Exception as e:
         log_message(f"Error loading records from database: {e}", username=username)
+
+    # Fallback to local JSON file if present
+    if os.path.exists(OUTPUT_JSON_PATH) and os.path.getsize(OUTPUT_JSON_PATH) > 0:
+        try:
+            with open(OUTPUT_JSON_PATH, "r", encoding="utf-8") as fp:
+                return json.load(fp)
+        except Exception:
+            pass
     return []
 
 
 def save_output_json_and_excel(all_data: list, username: str):
     save_trademark_records(all_data, username)
+    try:
+        os.makedirs(os.path.dirname(OUTPUT_JSON_PATH), exist_ok=True)
+        with open(OUTPUT_JSON_PATH, "w", encoding="utf-8") as fp:
+            json.dump(all_data, fp, ensure_ascii=False, indent=4)
+
+        # Also maintain output Excel file
+        excel_records = []
+        for item in all_data:
+            if isinstance(item, dict):
+                record = item.copy()
+                if "Document Info" in record and isinstance(record["Document Info"], (dict, list)):
+                    record["Document Info"] = json.dumps(record["Document Info"], ensure_ascii=False)
+                excel_records.append(record)
+        if excel_records:
+            pd.DataFrame(excel_records).to_excel(OUTPUT_EXCEL_PATH, index=False)
+    except Exception as ex:
+        log_message(f"[WARNING] File save warning: {ex}", username=username)
 
 
 def start_worker_if_idle(username: str) -> bool:
@@ -429,15 +460,33 @@ def upload_file():
         uploaded_df["status"] = "Pending"
         uploaded_df["requested_by"] = username
 
-        save_input_df(uploaded_df[["trademark Numbers", "status", "requested_by"]], username)
-        log_message(f"[INFO] Uploaded {len(uploaded_df)} application numbers.", username=username)
+        # Merge with existing queue instead of overwriting previous records
+        existing_df = load_input_df(username)
+        existing_nos = set(existing_df["trademark Numbers"].astype(str).str.strip()) if not existing_df.empty else set()
+
+        new_rows = []
+        for num in uploaded_df["trademark Numbers"].unique():
+            if num and num.lower() != "nan":
+                if num not in existing_nos:
+                    new_rows.append({"trademark Numbers": num, "status": "Pending", "requested_by": username})
+                    existing_nos.add(num)
+                else:
+                    existing_df.loc[existing_df["trademark Numbers"].astype(str).str.strip() == num, "status"] = "Pending"
+
+        if new_rows:
+            merged_df = pd.concat([existing_df, pd.DataFrame(new_rows)], ignore_index=True)
+        else:
+            merged_df = existing_df
+
+        save_input_df(merged_df, username)
+        log_message(f"[INFO] Uploaded and queued {len(new_rows)} new application numbers.", username=username)
 
         start_worker_if_idle(username)
 
         return jsonify({
             "success": True,
-            "message": f"Uploaded and queued {len(uploaded_df)} application numbers.",
-            "total_queued": len(uploaded_df)
+            "message": f"Uploaded {len(uploaded_df)} application numbers ({len(new_rows)} new added to queue).",
+            "total_queued": len(merged_df)
         })
     except Exception as e:
         return jsonify({"success": False, "message": f"Failed to parse Excel file: {e}"}), 500
