@@ -580,15 +580,6 @@ function ResultRow({ item, onOpen, isSelected, onToggleSelect }) {
       <td style={{ textAlign: 'center' }}>
         <div className="action-cell">
           <button className="view-button" onClick={onOpen} aria-label="View full details" title="View Full Details">&#128065;</button>
-          {hasPdfs && (
-            <a
-              className="zip-button"
-              href={`/api/download/pdf-zip/${encodeURIComponent(appNo)}`}
-              title={`Download all PDFs for #${appNo} as ZIP (folder structure)`}
-            >
-              ▣ ZIP
-            </a>
-          )}
         </div>
       </td>
     </tr>
