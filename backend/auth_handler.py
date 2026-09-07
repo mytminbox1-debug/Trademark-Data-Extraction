@@ -8,14 +8,14 @@ from backend.config import BASE_URL, EMAIL, APP_PASSWORD, MOBILE, COOKIES_FILE, 
 from backend.captcha_solver import solve_math_captcha
 
 
-def log_message(msg: str):
+def log_message(msg: str, app_no: str = None, username: str = ""):
     try:
         print(msg)
     except Exception:
         pass
     try:
         from backend.app import log_message as _log_msg
-        _log_msg(msg)
+        _log_msg(msg, app_no=app_no, username=username)
     except Exception:
         pass
 

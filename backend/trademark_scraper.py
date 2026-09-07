@@ -15,14 +15,14 @@ from backend.captcha_solver import solve_math_captcha, rsa_encrypt
 from backend.auth_handler import load_or_refresh_cookies
 
 
-def log_message(msg: str, app_no: str = None):
+def log_message(msg: str, app_no: str = None, username: str = ""):
     try:
         print(msg)
     except Exception:
         pass
     try:
         from backend.app import log_message as _log_msg
-        _log_msg(msg, app_no)
+        _log_msg(msg, app_no=app_no, username=username)
     except Exception:
         pass
 
@@ -73,7 +73,7 @@ class TrademarkScraper:
         try:
             check_stop_requested()
             self._ensure_session()
-            log_message("[INFO] 🔵 Step 1: Initializing HTTP Session & National Mode Token...")
+            self._log("[INFO] 🔵 Step 1: Initializing HTTP Session & National Mode Token...")
             self._human_delay()
             res_ereg = self.session.get(f"{BASE_URL}/TradeMarkApplication/eregister", headers=self.headers, timeout=10)
             token_match = re.search(r'name="AntiforgeryToken".*?value="(.*?)"', res_ereg.text)
@@ -91,7 +91,7 @@ class TrademarkScraper:
         except Exception as e:
             if "paused" in str(e):
                 raise e
-            log_message(f"[WARNING] 🟡 Failed to set National search mode: {e}")
+            self._log(f"[WARNING] 🟡 Failed to set National search mode: {e}")
 
     def get_antiforgery_token(self) -> str:
         check_stop_requested()
@@ -106,12 +106,12 @@ class TrademarkScraper:
     def solve_captcha(self) -> str:
         check_stop_requested()
         self._ensure_session()
-        log_message("[INFO] 🔵 Step 2: Fetching & Solving Arithmetic CAPTCHA...")
+        self._log("[INFO] 🔵 Step 2: Fetching & Solving Arithmetic CAPTCHA...")
         self._human_delay()
         res = self.session.get(f"{BASE_URL}/TradeMarkApplication/GetCaptcha", headers=self.headers, timeout=10)
         question = res.json().get("question", "")
         answer = solve_math_captcha(question)
-        log_message(f"[SUCCESS] 🟢 CAPTCHA Solved: '{question}' -> Answer: {answer}")
+        self._log(f"[SUCCESS] 🟢 CAPTCHA Solved: '{question}' -> Answer: {answer}")
         return answer
 
     def get_public_key(self) -> str:
@@ -150,7 +150,7 @@ class TrademarkScraper:
     def submit_form(self, token: str, captcha_answer: str, app_no: str) -> str:
         check_stop_requested()
         self._ensure_session()
-        log_message(f"[INFO] 🔵 Step 3: Submitting Search Request for Application #{app_no}...")
+        self._log(f"[INFO] 🔵 Step 3: Submitting Search Request for Application #{app_no}...", app_no)
         form_data = {
             "ApplicationNumber": str(app_no),
             "CaptchModel.CaptchaAnswer": captcha_answer,
@@ -180,7 +180,7 @@ class TrademarkScraper:
             if not doc_token_match:
                 doc_token_match = re.search(r'onclick="ViewAppDetails\(\'([^\']+)\'\)"', res_html)
             if not doc_token_match:
-                log_message("[WARNING] 🟡 Modal: ViewAppDetails token not found in response HTML")
+                self._log("[WARNING] 🟡 Modal: ViewAppDetails token not found in response HTML")
                 return {}
 
             det_token = html.unescape(doc_token_match.group(1))
@@ -209,7 +209,7 @@ class TrademarkScraper:
             if res.status_code != 200 or not res.text.strip():
                 res = self.session.post(f"{BASE_URL}/RegisteredTM/ViewAppDetails", headers=headers_form, data={'token': det_token}, timeout=20)
             if res.status_code != 200:
-                log_message(f"[WARNING] 🟡 Modal Details API returned status {res.status_code}")
+                self._log(f"[WARNING] 🟡 Modal Details API returned status {res.status_code}")
                 return {}
 
             sel = Selector(res.text)
@@ -242,12 +242,12 @@ class TrademarkScraper:
                             modal_data[f"Modal {label_clean}"] = val_clean
 
             if modal_data:
-                log_message(f"[SUCCESS] 🟢 Step 4: Extracted {len(modal_data)} modal popup fields.")
+                self._log(f"[SUCCESS] 🟢 Step 4: Extracted {len(modal_data)} modal popup fields.")
             return modal_data
         except Exception as e:
             if "paused" in str(e):
                 raise e
-            log_message(f"[WARNING] 🟡 Could not extract modal details: {e}")
+            self._log(f"[WARNING] 🟡 Could not extract modal details: {e}")
             return {}
 
     def extract_and_download_documents(self, doc_tokens: list, app_no: str, res_html: str = "", antiforgery_token: str = "") -> list:
@@ -255,7 +255,7 @@ class TrademarkScraper:
         Fetches document list and downloads all related PDFs into data/<app_no>/documents/
         """
         if not doc_tokens:
-            log_message(f"[INFO] 🔵 No document tokens found for #{app_no}")
+            self._log(f"[INFO] 🔵 No document tokens found for #{app_no}", app_no)
             return []
 
         try:
@@ -301,7 +301,7 @@ class TrademarkScraper:
                     continue
 
             if res is None or res.status_code != 200:
-                log_message(f"[WARNING] 🟡 Documents API returned no valid table for #{app_no}")
+                self._log(f"[WARNING] 🟡 Documents API returned no valid table for #{app_no}", app_no)
                 return []
 
             sel = Selector(res.text)
@@ -312,7 +312,7 @@ class TrademarkScraper:
                 all_rows = sel.xpath('//table//tr').getall()
 
             if not all_rows:
-                log_message(f"[WARNING] 🟡 No document table rows found for #{app_no}.")
+                self._log(f"[WARNING] 🟡 No document table rows found for #{app_no}.", app_no)
                 return []
 
             doc_records = []
@@ -528,7 +528,7 @@ class TrademarkScraper:
             "Valid Upto": valid_upto,
         }
 
-        log_message(f"[INFO] 🔵 Step 4: Extracted main table data - Class: {class_no}, TM: {tm_applied_for}, Applicant: {proprietor_name[:30] if proprietor_name else 'N/A'}")
+        self._log(f"[INFO] 🔵 Step 4: Extracted main table data - Class: {class_no}, TM: {tm_applied_for}, Applicant: {proprietor_name[:30] if proprietor_name else 'N/A'}", app_no)
 
         # ---- Extract modal details via ViewAppDetails ----
         self._step_delay("extracting modal details")
@@ -571,7 +571,7 @@ class TrademarkScraper:
                 seen_tokens.add(unescaped)
                 doc_tokens.append(unescaped)
 
-        log_message(f"[INFO] 🔵 Document tokens found: {len(doc_tokens)}")
+        self._log(f"[INFO] 🔵 Document tokens found: {len(doc_tokens)}", app_no)
 
         doc_records = self.extract_and_download_documents(doc_tokens, app_no, res_html, token)
 
