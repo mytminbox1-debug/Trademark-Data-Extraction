@@ -56,6 +56,18 @@ class ActivityLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
 
 
+class ScraperStatus(Base):
+    __tablename__ = "scraper_status"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    username: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    is_running: Mapped[bool] = mapped_column(default=False)
+    current_app: Mapped[str] = mapped_column(String(64), default="")
+    current_step: Mapped[str] = mapped_column(String(256), default="System Idle")
+    step_number: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+
 # Configure SQLAlchemy Engine
 if DATABASE_URL.startswith("sqlite"):
     engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
@@ -350,6 +362,55 @@ def clear_activity_logs(username: str) -> None:
             session.query(ActivityLog).filter(ActivityLog.username == username).delete()
     except Exception:
         pass
+
+
+def update_scraper_status_db(username: str, is_running: bool, current_app: str = "", current_step: str = "", step_number: int = 0) -> None:
+    """Persist the scraper running state to database for cross-process synchronization."""
+    if not username:
+        return
+    try:
+        with SessionLocal.begin() as session:
+            row = session.query(ScraperStatus).filter(ScraperStatus.username == username).first()
+            if row:
+                row.is_running = is_running
+                if current_app:
+                    row.current_app = str(current_app)
+                if current_step:
+                    row.current_step = str(current_step)
+                if step_number > 0:
+                    row.step_number = step_number
+                row.updated_at = datetime.now(timezone.utc)
+            else:
+                session.add(ScraperStatus(
+                    username=username,
+                    is_running=is_running,
+                    current_app=str(current_app),
+                    current_step=str(current_step) or "System Idle",
+                    step_number=step_number,
+                    updated_at=datetime.now(timezone.utc)
+                ))
+    except Exception:
+        pass
+
+
+def get_scraper_status_db(username: str) -> dict:
+    """Retrieve the shared scraper status from database."""
+    if not username:
+        return {"is_running": False, "current_app": "", "current_step": "System Idle", "step_number": 0}
+    try:
+        with SessionLocal() as session:
+            row = session.query(ScraperStatus).filter(ScraperStatus.username == username).first()
+            if row:
+                return {
+                    "is_running": bool(row.is_running),
+                    "current_app": str(row.current_app or ""),
+                    "current_step": str(row.current_step or "System Idle"),
+                    "step_number": int(row.step_number or 0),
+                    "updated_at": row.updated_at
+                }
+    except Exception:
+        pass
+    return {"is_running": False, "current_app": "", "current_step": "System Idle", "step_number": 0}
 
 
 def _migrate_file_data_once() -> None:

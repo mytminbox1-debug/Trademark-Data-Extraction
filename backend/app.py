@@ -21,6 +21,7 @@ from backend.database import (
     init_db, load_queue_dataframe, save_queue_dataframe, load_trademark_records,
     save_trademark_records, verify_user, create_user,
     add_activity_log, get_activity_logs, clear_activity_logs,
+    update_scraper_status_db, get_scraper_status_db,
 )
 from backend.trademark_scraper import TrademarkScraper
 
@@ -111,8 +112,15 @@ def log_message(msg: str, app_no: str = None, username: str = ""):
                 app_logs[log_key] = []
             app_logs[log_key].append(formatted)
 
-    if username:
-        add_activity_log(username, formatted)
+        if username:
+            add_activity_log(username, formatted)
+            update_scraper_status_db(
+                username=username,
+                is_running=scraper_state.get("is_running", False),
+                current_app=scraper_state.get("current_app", "") or (app_no or ""),
+                current_step=scraper_state.get("current_step", "System Idle"),
+                step_number=scraper_state.get("step_number", 0)
+            )
 
 
 # ---- Authentication Helpers ----
@@ -264,6 +272,9 @@ def start_worker_if_idle(username: str) -> bool:
         worker_generation += 1
         scraper_state["is_running"] = True
         scraper_state["stop_requested"] = False
+        scraper_state["current_step"] = "Initializing worker..."
+        scraper_state["step_number"] = 1
+        update_scraper_status_db(username, is_running=True, current_step="Initializing worker...", step_number=1)
         threading.Thread(target=run_scraping_worker, args=(worker_generation, username), daemon=True).start()
         return True
 
@@ -276,6 +287,7 @@ def run_scraping_worker(generation=None, username: str = ""):
         scraper_state["is_running"] = True
         scraper_state["stop_requested"] = False
         scraper_state["current_app"] = ""
+        update_scraper_status_db(username, is_running=True, current_step="Starting worker...", step_number=1)
 
     df = load_input_df(username)
     all_data = load_output_json(username)
@@ -291,6 +303,9 @@ def run_scraping_worker(generation=None, username: str = ""):
         with scraper_lock:
             scraper_state["is_running"] = False
             scraper_state["current_app"] = ""
+            scraper_state["current_step"] = "System Idle"
+            scraper_state["step_number"] = 0
+            update_scraper_status_db(username, is_running=False, current_app="", current_step="System Idle", step_number=0)
         return
 
     scraper = TrademarkScraper(username=username)
@@ -307,6 +322,7 @@ def run_scraping_worker(generation=None, username: str = ""):
         if row.get("status") != "Done":
             with scraper_lock:
                 scraper_state["current_app"] = app_no
+                update_scraper_status_db(username, is_running=True, current_app=app_no)
 
             log_message(f"[INFO] 🔵 Processing application #{app_no} ({index + 1}/{len(df)})...", app_no, username)
 
@@ -351,6 +367,9 @@ def run_scraping_worker(generation=None, username: str = ""):
                         scraper_state["is_running"] = False
                         scraper_state["current_app"] = ""
                         scraper_state["stop_requested"] = False
+                        scraper_state["current_step"] = "System Idle"
+                        scraper_state["step_number"] = 0
+                        update_scraper_status_db(username, is_running=False, current_app="", current_step="System Idle", step_number=0)
                 return
             except Exception as e:
                 log_message(f"[ERROR] 🔴 Error scraping #{app_no}: {e}", app_no, username)
@@ -367,6 +386,9 @@ def run_scraping_worker(generation=None, username: str = ""):
             scraper_state["is_running"] = False
             scraper_state["current_app"] = ""
             scraper_state["stop_requested"] = False
+            scraper_state["current_step"] = "System Idle"
+            scraper_state["step_number"] = 0
+            update_scraper_status_db(username, is_running=False, current_app="", current_step="System Idle", step_number=0)
 
     log_message("[INFO] 🔵 Scraping worker finished execution.", username=username)
 
@@ -388,16 +410,27 @@ def get_status():
     db_logs = get_activity_logs(username, limit=50)
     user_log_list = db_logs if db_logs else user_mem_logs
 
+    db_status = get_scraper_status_db(username)
+
     total_count, queue_completed_count = get_queue_counts(username)
     completed_count, pdf_count = get_record_counts(username)
     completed_count = max(completed_count, queue_completed_count)
     pending_count = max(0, total_count - queue_completed_count)
 
+    # Scraper is considered actively running if local thread is running OR DB status says running OR pending items remain
+    is_running = bool(state["is_running"] or db_status.get("is_running") or (pending_count > 0 and not state.get("stop_requested")))
+    
+    current_app = state["current_app"] or db_status.get("current_app") or ""
+    current_step = state.get("current_step", "System Idle")
+    if current_step == "System Idle" and db_status.get("current_step") and db_status.get("current_step") != "System Idle":
+        current_step = db_status.get("current_step")
+    step_number = state.get("step_number") or db_status.get("step_number") or (1 if is_running else 0)
+
     return jsonify({
-        "is_running": state["is_running"],
-        "current_app": state["current_app"],
-        "current_step": state.get("current_step", "System Idle"),
-        "step_number": state.get("step_number", 0),
+        "is_running": is_running,
+        "current_app": current_app,
+        "current_step": current_step,
+        "step_number": step_number,
         "total": total_count,
         "completed": completed_count,
         "pending": pending_count,
