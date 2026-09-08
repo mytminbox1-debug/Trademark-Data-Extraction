@@ -29,10 +29,10 @@ def log_message(msg: str, app_no: str = None, username: str = ""):
         pass
 
 
-def check_stop_requested():
+def check_stop_requested(username: str = ""):
     try:
         from backend.app import check_stop_requested as _chk
-        _chk()
+        _chk(username=username)
     except Exception as e:
         if "paused" in str(e) or "ScraperStoppedException" in type(e).__name__:
             raise e
@@ -53,6 +53,9 @@ class TrademarkScraper:
             'User-Agent': random.choice(USER_AGENT_POOL),
         }
 
+    def _check_stop(self):
+        check_stop_requested(username=self.username)
+
     def _log(self, msg: str, app_no: str = None):
         log_message(msg, app_no=app_no, username=self.username)
 
@@ -67,7 +70,7 @@ class TrademarkScraper:
         time.sleep(delay)
 
     def _ensure_session(self):
-        check_stop_requested()
+        self._check_stop()
         load_or_refresh_cookies(self.session, self.headers, username=self.username)
 
     def select_search_mode(self):

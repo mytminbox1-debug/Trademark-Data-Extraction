@@ -22,7 +22,7 @@ from backend.database import (
     save_trademark_records, verify_user, create_user,
     add_activity_log, get_activity_logs, clear_activity_logs,
     update_scraper_status_db, get_scraper_status_db,
-    get_all_users_admin, update_user_admin, delete_user_admin,
+    get_all_users_admin, update_user_admin, reset_user_quota_usage, delete_user_admin,
     get_user_scrape_quota_info, get_active_auth_config, set_active_auth_config,
     get_system_stats_admin,
 )
@@ -35,32 +35,50 @@ app.config["TEMPLATES_AUTO_RELOAD"] = True
 app.secret_key = os.getenv("FLASK_SECRET_KEY", "fallback-dev-secret-key-change-me")
 init_db()
 
-# Global Background Scraper State & Per-Application Logs
+# Per-User Background Scraper State & Per-Application Logs
 class ScraperStoppedException(Exception):
     pass
 
 
-scraper_state = {
-    "is_running": False,
-    "current_app": "",
-    "current_step": "System Idle",
-    "step_number": 0,
-    "total": 0,
-    "completed": 0,
-    "failed": 0,
-    "logs": {},       # per-user logs: {username: [messages]}
-    "stop_requested": False,
-    "last_active": time.time()
-}
-
+user_scraper_states = {}  # {username: state_dict}
+user_logs = {}            # {username: [log_strings]}
+scraper_locks = {}
+global_lock = threading.RLock()
 app_logs = {}
-scraper_lock = threading.RLock()
-worker_generation = 0
 
 
-def check_stop_requested():
-    with scraper_lock:
-        if scraper_state.get("stop_requested"):
+def get_user_lock(username: str) -> threading.RLock:
+    with global_lock:
+        if username not in scraper_locks:
+            scraper_locks[username] = threading.RLock()
+        return scraper_locks[username]
+
+
+def get_user_scraper_state(username: str) -> dict:
+    with global_lock:
+        if username not in user_scraper_states:
+            user_scraper_states[username] = {
+                "is_running": False,
+                "current_app": "",
+                "current_step": "System Idle",
+                "step_number": 0,
+                "total": 0,
+                "completed": 0,
+                "failed": 0,
+                "stop_requested": False,
+                "generation": 0,
+                "last_active": time.time(),
+            }
+        return user_scraper_states[username]
+
+
+def check_stop_requested(username: str = ""):
+    if not username:
+        return
+    lock = get_user_lock(username)
+    with lock:
+        state = get_user_scraper_state(username)
+        if state.get("stop_requested"):
             raise ScraperStoppedException("Scraping worker paused immediately by user request.")
 
 
@@ -75,56 +93,59 @@ def log_message(msg: str, app_no: str = None, username: str = ""):
         except Exception:
             pass
 
-    with scraper_lock:
-        scraper_state["last_active"] = time.time()
-        
+    if not username:
+        return
+
+    lock = get_user_lock(username)
+    with lock:
+        state = get_user_scraper_state(username)
+        state["last_active"] = time.time()
+
         # Parse active step from log message for live UI animation
         if "Step 1" in msg or "Initializing HTTP" in msg:
-            scraper_state["current_step"] = "Step 1/5: Initializing Session & Tokens..."
-            scraper_state["step_number"] = 1
+            state["current_step"] = "Step 1/5: Initializing Session & Tokens..."
+            state["step_number"] = 1
         elif "Step 2" in msg or "CAPTCHA" in msg:
-            scraper_state["current_step"] = "Step 2/5: Solving Arithmetic CAPTCHA..."
-            scraper_state["step_number"] = 2
+            state["current_step"] = "Step 2/5: Solving Arithmetic CAPTCHA..."
+            state["step_number"] = 2
         elif "Step 3" in msg or "Submitting Search" in msg:
-            scraper_state["current_step"] = f"Step 3/5: Submitting Search Query for #{app_no or scraper_state.get('current_app', '')}..."
-            scraper_state["step_number"] = 3
+            state["current_step"] = f"Step 3/5: Submitting Search Query for #{app_no or state.get('current_app', '')}..."
+            state["step_number"] = 3
         elif "Step 4" in msg or "modal" in msg.lower() or "Extracted main" in msg:
-            scraper_state["current_step"] = "Step 4/5: Extracting Trademark Details..."
-            scraper_state["step_number"] = 4
+            state["current_step"] = "Step 4/5: Extracting Trademark Details..."
+            state["step_number"] = 4
         elif "Step 5" in msg or "Downloading" in msg:
             doc_part = msg.split("Downloading:")[-1].strip().strip("'") if "Downloading:" in msg else "Documents"
-            scraper_state["current_step"] = f"Step 5/5: Downloading {doc_part}..."
-            scraper_state["step_number"] = 5
+            state["current_step"] = f"Step 5/5: Downloading {doc_part}..."
+            state["step_number"] = 5
         elif "Cooling down" in msg:
-            scraper_state["current_step"] = "Anti-Bot Cooldown before next application..."
-            scraper_state["step_number"] = 5
+            state["current_step"] = "Anti-Bot Cooldown before next application..."
+            state["step_number"] = 5
         elif "OTP" in msg:
-            scraper_state["current_step"] = "Auto-Authenticating Session (Gmail OTP)..."
-            scraper_state["step_number"] = 1
+            state["current_step"] = "Auto-Authenticating Session (Gmail OTP)..."
+            state["step_number"] = 1
 
         # Store logs per-user
-        if username:
-            if username not in scraper_state["logs"]:
-                scraper_state["logs"][username] = []
-            scraper_state["logs"][username].append(formatted)
-            if len(scraper_state["logs"][username]) > 200:
-                scraper_state["logs"][username].pop(0)
+        if username not in user_logs:
+            user_logs[username] = []
+        user_logs[username].append(formatted)
+        if len(user_logs[username]) > 200:
+            user_logs[username].pop(0)
 
         if app_no:
-            log_key = f"{username}:{app_no}" if username else app_no
+            log_key = f"{username}:{app_no}"
             if log_key not in app_logs:
                 app_logs[log_key] = []
             app_logs[log_key].append(formatted)
 
-        if username:
-            add_activity_log(username, formatted)
-            update_scraper_status_db(
-                username=username,
-                is_running=scraper_state.get("is_running", False),
-                current_app=scraper_state.get("current_app", "") or (app_no or ""),
-                current_step=scraper_state.get("current_step", "System Idle"),
-                step_number=scraper_state.get("step_number", 0)
-            )
+        add_activity_log(username, formatted)
+        update_scraper_status_db(
+            username=username,
+            is_running=state.get("is_running", False),
+            current_app=state.get("current_app", "") or (app_no or ""),
+            current_step=state.get("current_step", "System Idle"),
+            step_number=state.get("step_number", 0)
+        )
 
 
 # ---- Authentication Helpers ----
@@ -249,35 +270,30 @@ def save_input_df(df: pd.DataFrame, username: str):
 
 
 def load_output_json(username: str) -> list:
+    if not username:
+        return []
     try:
         records = load_trademark_records(username)
-        if records:
-            return records
-        # If no user-specific records, fallback to all records in DB
-        all_records = load_trademark_records("")
-        if all_records:
-            return all_records
+        return records or []
     except Exception as e:
         log_message(f"Error loading records from database: {e}", username=username)
-
-    # Fallback to local JSON file if present
-    if os.path.exists(OUTPUT_JSON_PATH) and os.path.getsize(OUTPUT_JSON_PATH) > 0:
-        try:
-            with open(OUTPUT_JSON_PATH, "r", encoding="utf-8") as fp:
-                return json.load(fp)
-        except Exception:
-            pass
-    return []
+        return []
 
 
 def save_output_json_and_excel(all_data: list, username: str):
+    if not username:
+        return
     save_trademark_records(all_data, username)
     try:
-        os.makedirs(os.path.dirname(OUTPUT_JSON_PATH), exist_ok=True)
-        with open(OUTPUT_JSON_PATH, "w", encoding="utf-8") as fp:
+        # Also maintain per-user backup files in DATA_DIR
+        user_backup_dir = os.path.join(DATA_DIR, "_user_data", username)
+        os.makedirs(user_backup_dir, exist_ok=True)
+        user_json_path = os.path.join(user_backup_dir, "output.json")
+        user_excel_path = os.path.join(user_backup_dir, "Trade_Mark_Details.xlsx")
+
+        with open(user_json_path, "w", encoding="utf-8") as fp:
             json.dump(all_data, fp, ensure_ascii=False, indent=4)
 
-        # Also maintain output Excel file
         excel_records = []
         for item in all_data:
             if isinstance(item, dict):
@@ -286,139 +302,144 @@ def save_output_json_and_excel(all_data: list, username: str):
                     record["Document Info"] = json.dumps(record["Document Info"], ensure_ascii=False)
                 excel_records.append(record)
         if excel_records:
-            pd.DataFrame(excel_records).to_excel(OUTPUT_EXCEL_PATH, index=False)
+            pd.DataFrame(excel_records).to_excel(user_excel_path, index=False)
     except Exception as ex:
         log_message(f"[WARNING] File save warning: {ex}", username=username)
 
 
 def start_worker_if_idle(username: str) -> bool:
-    global worker_generation
-    with scraper_lock:
-        if scraper_state["is_running"]:
+    if not username:
+        return False
+    lock = get_user_lock(username)
+    with lock:
+        state = get_user_scraper_state(username)
+        if state["is_running"]:
             return False
-        worker_generation += 1
-        scraper_state["is_running"] = True
-        scraper_state["stop_requested"] = False
-        scraper_state["current_step"] = "Initializing worker..."
-        scraper_state["step_number"] = 1
+        state["generation"] = state.get("generation", 0) + 1
+        gen = state["generation"]
+        state["is_running"] = True
+        state["stop_requested"] = False
+        state["current_step"] = "Initializing worker..."
+        state["step_number"] = 1
         update_scraper_status_db(username, is_running=True, current_step="Initializing worker...", step_number=1)
-        threading.Thread(target=run_scraping_worker, args=(worker_generation, username), daemon=True).start()
+        threading.Thread(target=run_scraping_worker, args=(gen, username), daemon=True).start()
         return True
 
 
 def run_scraping_worker(generation=None, username: str = ""):
-    global scraper_state
-    log_message("[INFO] 🔵 Starting scraping execution worker...", username=username)
-
-    with scraper_lock:
-        scraper_state["is_running"] = True
-        scraper_state["stop_requested"] = False
-        scraper_state["current_app"] = ""
-        update_scraper_status_db(username, is_running=True, current_step="Starting worker...", step_number=1)
-
-    df = load_input_df(username)
-    all_data = load_output_json(username)
-    saved_map = {str(item.get("Application Number")): item for item in all_data if isinstance(item, dict) and item.get("Application Number")}
-
-    pending_rows = df[df["status"] != "Done"]
-    with scraper_lock:
-        scraper_state["total"] = len(df)
-        scraper_state["completed"] = len(df) - len(pending_rows)
-
-    if pending_rows.empty:
-        log_message("[INFO] 🔵 No pending applications in queue.", username=username)
-        with scraper_lock:
-            scraper_state["is_running"] = False
-            scraper_state["current_app"] = ""
-            scraper_state["current_step"] = "System Idle"
-            scraper_state["step_number"] = 0
-            update_scraper_status_db(username, is_running=False, current_app="", current_step="System Idle", step_number=0)
+    if not username:
         return
+    log_message("[INFO] 🔵 Starting scraping execution worker...", username=username)
+    lock = get_user_lock(username)
+    state = get_user_scraper_state(username)
+
+    with lock:
+        state["is_running"] = True
+        state["stop_requested"] = False
+        update_scraper_status_db(username, is_running=True, current_step="Starting worker...", step_number=1)
 
     scraper = TrademarkScraper(username=username)
 
     try:
-        for index, row in df.iterrows():
-            with scraper_lock:
-                stop_requested = scraper_state["stop_requested"] or generation != worker_generation
-            if stop_requested:
-                log_message("[WARNING] 🟡 Scraping paused by user request.", username=username)
-                break
-
-            app_no = str(row["trademark Numbers"]).strip()
-
-            if row.get("status") != "Done":
-                # Check scrape quota before processing
-                quota = get_user_scrape_quota_info(username)
-                if not quota.get("can_scrape", True):
-                    log_message(f"[WARNING] 🛑 Scrape quota limit reached ({quota['used']}/{quota['limit']}). Stopping worker.", username=username)
+        while True:
+            with lock:
+                if state["stop_requested"] or (generation is not None and generation != state.get("generation")):
+                    log_message("[WARNING] 🟡 Scraping paused by user request.", username=username)
                     break
 
-                with scraper_lock:
-                    scraper_state["current_app"] = app_no
-                    update_scraper_status_db(username, is_running=True, current_app=app_no)
+            df = load_input_df(username)
+            all_data = load_output_json(username)
 
-                log_message(f"[INFO] 🔵 Processing application #{app_no} ({index + 1}/{len(df)})...", app_no, username)
+            pending_rows = df[df["status"] != "Done"]
+            with lock:
+                state["total"] = len(df)
+                state["completed"] = len(df) - len(pending_rows)
 
-                try:
-                    check_stop_requested()
-                    result = scraper.scrape_trademark(app_no)
+            if pending_rows.empty:
+                log_message("[INFO] 🔵 All pending applications completed in queue.", username=username)
+                break
 
-                    # Tag with user
-                    result["Requested By"] = username
+            # Check scrape quota before processing next item
+            quota = get_user_scrape_quota_info(username)
+            if not quota.get("can_scrape", True):
+                log_message(f"[WARNING] 🛑 Scrape quota limit reached ({quota['used']}/{quota['limit']}). Stopping worker.", username=username)
+                break
 
-                    with scraper_lock:
-                        cancelled = scraper_state["stop_requested"] or generation != worker_generation
-                    if cancelled:
-                        raise ScraperStoppedException("Scraping cancelled before saving the result.")
+            # Find first pending item
+            next_idx = pending_rows.index[0]
+            row = df.loc[next_idx]
+            app_no = str(row["trademark Numbers"]).strip()
 
-                    df.loc[index, "status"] = "Done"
+            if not app_no or app_no.lower() == "nan":
+                df.loc[next_idx, "status"] = "Done"
+                save_input_df(df, username)
+                continue
 
-                    # Replace or append result
-                    existing_idx = next((i for i, item in enumerate(all_data) if str(item.get("Application Number")) == app_no), None)
-                    if existing_idx is not None:
-                        all_data[existing_idx] = result
-                    else:
-                        all_data.append(result)
+            with lock:
+                state["current_app"] = app_no
+                update_scraper_status_db(username, is_running=True, current_app=app_no)
 
-                    with scraper_lock:
-                        cancelled = scraper_state["stop_requested"] or generation != worker_generation
-                        if cancelled:
-                            raise ScraperStoppedException("Scraping cancelled before committing the result.")
-                        saved_map[app_no] = result
-                        save_input_df(df, username)
-                        save_output_json_and_excel(all_data, username)
+            log_message(f"[INFO] 🔵 Processing application #{app_no} ({len(df) - len(pending_rows) + 1}/{len(df)})...", app_no, username)
 
-                    pdf_count = len(result.get("Document Info", []))
-                    log_message(f"[SUCCESS] 🟢 Completed ({pdf_count} docs for #{app_no}).", app_no, username)
-                    log_message(f"[SUCCESS] 🟢 Scraped #{app_no} - Applicant: '{result.get('Applicant Name')}'", app_no, username)
-                    with scraper_lock:
-                        scraper_state["completed"] += 1
-                except ScraperStoppedException as e:
-                    log_message(f"[WARNING] 🟡 Scraping worker paused: {e}", username=username)
-                    return
-                except Exception as e:
-                    log_message(f"[ERROR] 🔴 Error scraping #{app_no}: {e}", app_no, username)
-                    with scraper_lock:
-                        scraper_state["failed"] += 1
+            try:
+                check_stop_requested(username)
+                result = scraper.scrape_trademark(app_no)
+                result["Requested By"] = username
 
-                # Anti-bot: responsive delay between applications
-                delay = random.uniform(DELAY_BETWEEN_APPS_MIN, DELAY_BETWEEN_APPS_MAX)
-                log_message(f"[INFO] ⏳ Cooling down {delay:.1f}s before next application...", username=username)
-                sleep_end = time.time() + delay
-                while time.time() < sleep_end:
-                    with scraper_lock:
-                        if scraper_state["stop_requested"] or generation != worker_generation:
-                            break
-                    time.sleep(0.2)
+                with lock:
+                    if state["stop_requested"] or (generation is not None and generation != state.get("generation")):
+                        raise ScraperStoppedException("Scraping cancelled before committing the result.")
+
+                df.loc[next_idx, "status"] = "Done"
+
+                # Update or append result
+                existing_idx = next((i for i, item in enumerate(all_data) if str(item.get("Application Number")) == app_no), None)
+                if existing_idx is not None:
+                    all_data[existing_idx] = result
+                else:
+                    all_data.append(result)
+
+                with lock:
+                    if state["stop_requested"] or (generation is not None and generation != state.get("generation")):
+                        raise ScraperStoppedException("Scraping cancelled before committing the result.")
+                    save_input_df(df, username)
+                    save_output_json_and_excel(all_data, username)
+                    state["completed"] = state.get("completed", 0) + 1
+
+                pdf_count = len(result.get("Document Info", []))
+                log_message(f"[SUCCESS] 🟢 Completed ({pdf_count} docs for #{app_no}).", app_no, username)
+                log_message(f"[SUCCESS] 🟢 Scraped #{app_no} - Applicant: '{result.get('Applicant Name')}'", app_no, username)
+            except ScraperStoppedException as e:
+                log_message(f"[WARNING] 🟡 Scraping worker paused: {e}", username=username)
+                return
+            except Exception as e:
+                log_message(f"[ERROR] 🔴 Error scraping #{app_no}: {e}", app_no, username)
+                df.loc[next_idx, "status"] = "Done"  # Mark done to avoid blocking remaining queue
+                save_input_df(df, username)
+                with lock:
+                    state["failed"] = state.get("failed", 0) + 1
+
+            # Check if stop requested before cooling down
+            with lock:
+                if state["stop_requested"] or (generation is not None and generation != state.get("generation")):
+                    break
+
+            # Anti-bot cooldown between applications
+            delay = random.uniform(DELAY_BETWEEN_APPS_MIN, DELAY_BETWEEN_APPS_MAX)
+            log_message(f"[INFO] ⏳ Cooling down {delay:.1f}s before next application...", username=username)
+            sleep_end = time.time() + delay
+            while time.time() < sleep_end:
+                with lock:
+                    if state["stop_requested"] or (generation is not None and generation != state.get("generation")):
+                        break
+                time.sleep(0.2)
     finally:
-        with scraper_lock:
-            if generation == worker_generation:
-                scraper_state["is_running"] = False
-                scraper_state["current_app"] = ""
-                scraper_state["stop_requested"] = False
-                scraper_state["current_step"] = "System Idle"
-                scraper_state["step_number"] = 0
+        with lock:
+            if generation is None or generation == state.get("generation"):
+                state["is_running"] = False
+                state["current_app"] = ""
+                state["current_step"] = "System Idle"
+                state["step_number"] = 0
                 update_scraper_status_db(username, is_running=False, current_app="", current_step="System Idle", step_number=0)
 
         log_message("[INFO] 🔵 Scraping worker finished execution.", username=username)
@@ -433,10 +454,10 @@ def index():
 @login_required
 def get_status():
     username = get_current_username()
-
-    with scraper_lock:
-        state = scraper_state.copy()
-        user_mem_logs = list(scraper_state.get("logs", {}).get(username, []))
+    lock = get_user_lock(username)
+    with lock:
+        state = get_user_scraper_state(username).copy()
+        user_mem_logs = list(user_logs.get(username, []))
 
     db_logs = get_activity_logs(username, limit=50)
     user_log_list = db_logs if db_logs else user_mem_logs
@@ -450,7 +471,14 @@ def get_status():
 
     # Scraper is considered actively running ONLY if local thread is running OR DB status says running, AND stop was not requested
     is_running = bool((state["is_running"] or db_status.get("is_running", False)) and not state.get("stop_requested", False))
-    
+
+    # Auto-resume worker if there is pending work, scraper is idle, and stop was not explicitly requested
+    if pending_count > 0 and not is_running and not state.get("stop_requested", False):
+        quota = get_user_scrape_quota_info(username)
+        if quota.get("can_scrape", True):
+            if start_worker_if_idle(username):
+                is_running = True
+
     current_app = (state["current_app"] or db_status.get("current_app") or "") if is_running else ""
     current_step = (state.get("current_step", "System Idle")) if is_running else "System Idle"
     if is_running and current_step == "System Idle" and db_status.get("current_step") and db_status.get("current_step") != "System Idle":
@@ -466,6 +494,7 @@ def get_status():
         "completed": completed_count,
         "pending": pending_count,
         "pdf_count": pdf_count,
+        "stop_requested": bool(state.get("stop_requested", False)),
         "logs": user_log_list[-50:]
     })
 
@@ -474,8 +503,9 @@ def get_status():
 @login_required
 def clear_logs():
     username = get_current_username()
-    with scraper_lock:
-        scraper_state["logs"][username] = []
+    lock = get_user_lock(username)
+    with lock:
+        user_logs[username] = []
     clear_activity_logs(username)
     return jsonify({"success": True, "message": "Activity logs cleared."})
 
@@ -621,14 +651,15 @@ def start_scraping():
 @login_required
 def stop_scraping():
     username = get_current_username()
-    global worker_generation
-    with scraper_lock:
-        scraper_state["stop_requested"] = True
-        scraper_state["is_running"] = False
-        scraper_state["current_app"] = ""
-        scraper_state["current_step"] = "System Idle"
-        scraper_state["step_number"] = 0
-        worker_generation += 1
+    lock = get_user_lock(username)
+    with lock:
+        state = get_user_scraper_state(username)
+        state["stop_requested"] = True
+        state["is_running"] = False
+        state["current_app"] = ""
+        state["current_step"] = "System Idle"
+        state["step_number"] = 0
+        state["generation"] = state.get("generation", 0) + 1
     update_scraper_status_db(username, is_running=False, current_app="", current_step="System Idle", step_number=0)
     log_message("[WARNING] 🟡 Pause signal received.", username=username)
     return jsonify({"success": True, "message": "Scraper worker paused successfully."})
@@ -637,6 +668,14 @@ def stop_scraping():
 @app.route("/api/download/pdf/<app_no>/<filename>")
 @login_required
 def download_pdf(app_no, filename):
+    username = get_current_username()
+    user = session.get("user", {})
+    if not user.get("is_admin"):
+        records = load_trademark_records(username)
+        user_apps = {str(r.get("Application Number", "")).strip() for r in records}
+        if str(app_no).strip() not in user_apps:
+            return jsonify({"error": "Unauthorized access to document."}), 403
+
     doc_dir = os.path.join(DATA_DIR, str(app_no), "documents")
     return send_from_directory(doc_dir, filename, as_attachment=False)
 
@@ -646,6 +685,13 @@ def download_pdf(app_no, filename):
 def download_single_app_pdf_zip(app_no):
     """Downloads all PDFs for a specific application inside a structured ZIP."""
     username = get_current_username()
+    user = session.get("user", {})
+    if not user.get("is_admin"):
+        records = load_trademark_records(username)
+        user_apps = {str(r.get("Application Number", "")).strip() for r in records}
+        if str(app_no).strip() not in user_apps:
+            return jsonify({"error": "Unauthorized access to documents for this application."}), 403
+
     app_doc_dir = os.path.join(DATA_DIR, str(app_no), "documents")
     if not os.path.exists(app_doc_dir):
         return jsonify({"error": f"No document folder found for application #{app_no}."}), 404
@@ -754,16 +800,14 @@ def export_pdf_zip():
     username = get_current_username()
     try:
         records = load_output_json(username)
-        all_app_numbers = [str(r.get("Application Number", "")).strip() for r in records if r.get("Application Number")]
+        user_app_numbers = set(str(r.get("Application Number", "")).strip() for r in records if r.get("Application Number"))
 
         target_apps = _get_requested_app_numbers()
-        if not target_apps:
-            target_apps = set(all_app_numbers)
-            # Also include any application folder found in DATA_DIR
-            if os.path.exists(DATA_DIR):
-                for folder_name in os.listdir(DATA_DIR):
-                    if os.path.isdir(os.path.join(DATA_DIR, folder_name)):
-                        target_apps.add(str(folder_name).strip())
+        if target_apps:
+            # Filter strictly to apps owned by this user
+            target_apps = target_apps.intersection(user_app_numbers)
+        else:
+            target_apps = user_app_numbers
 
         if not target_apps:
             return jsonify({"error": "No application numbers available to export PDFs."}), 404
@@ -788,7 +832,7 @@ def export_pdf_zip():
             return jsonify({"error": "No PDF files found for the selected application(s) yet."}), 404
 
         stream.seek(0)
-        is_selected = len(target_apps) < len(all_app_numbers) if all_app_numbers else False
+        is_selected = len(target_apps) < len(user_app_numbers) if user_app_numbers else False
         zip_filename = f"Trademark_PDFs_Selected_{len(target_apps)}_apps.zip" if is_selected else f"Trademark_PDFs_All_{total_pdfs_added}_docs.zip"
 
         return send_file(
@@ -805,18 +849,18 @@ def export_pdf_zip():
 @app.route("/api/scrape/clear", methods=["POST"])
 @login_required
 def clear_data():
-    global worker_generation
     username = get_current_username()
-
-    with scraper_lock:
-        worker_generation += 1
-        scraper_state["is_running"] = False
-        scraper_state["stop_requested"] = True
-        scraper_state["current_app"] = ""
-        scraper_state["total"] = 0
-        scraper_state["completed"] = 0
-        scraper_state["failed"] = 0
-        scraper_state["logs"][username] = []
+    lock = get_user_lock(username)
+    with lock:
+        state = get_user_scraper_state(username)
+        state["generation"] = state.get("generation", 0) + 1
+        state["is_running"] = False
+        state["stop_requested"] = True
+        state["current_app"] = ""
+        state["total"] = 0
+        state["completed"] = 0
+        state["failed"] = 0
+        user_logs[username] = []
 
     try:
         clear_user_data(username)
@@ -909,6 +953,7 @@ def admin_update_user(user_id: int):
     scrape_limit = data.get("scrape_limit")
     is_active = data.get("is_active")
     is_admin = data.get("is_admin")
+    reset_usage = data.get("reset_usage")
 
     updated = update_user_admin(
         user_id=user_id,
@@ -916,12 +961,23 @@ def admin_update_user(user_id: int):
         password=password,
         scrape_limit=scrape_limit,
         is_active=is_active,
-        is_admin=is_admin
+        is_admin=is_admin,
+        reset_usage=reset_usage
     )
     if not updated:
         return jsonify({"success": False, "message": "User not found."}), 404
 
     return jsonify({"success": True, "message": "User updated successfully.", "user": updated})
+
+
+@app.route("/api/admin/users/<int:user_id>/reset-quota", methods=["POST"])
+@admin_required
+def admin_reset_quota(user_id: int):
+    updated = reset_user_quota_usage(user_id)
+    if not updated:
+        return jsonify({"success": False, "message": "User not found."}), 404
+
+    return jsonify({"success": True, "message": f"Scraping quota reset for user '{updated['username']}'.", "user": updated})
 
 
 @app.route("/api/admin/users/<int:user_id>", methods=["DELETE"])

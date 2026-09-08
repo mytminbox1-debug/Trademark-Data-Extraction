@@ -24,6 +24,7 @@ class User(Base):
     full_name: Mapped[str] = mapped_column(String(128), default="")
     is_admin: Mapped[bool] = mapped_column(default=False)
     scrape_limit: Mapped[int] = mapped_column(Integer, default=100)  # 0 means unlimited
+    scraped_count_at_reset: Mapped[int] = mapped_column(Integer, default=0)
     is_active: Mapped[bool] = mapped_column(default=True)
     last_login: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
@@ -129,6 +130,8 @@ def _auto_migrate() -> None:
                 conn.execute(text("ALTER TABLE users ADD COLUMN is_admin BOOLEAN DEFAULT FALSE"))
             if "scrape_limit" not in user_cols:
                 conn.execute(text("ALTER TABLE users ADD COLUMN scrape_limit INTEGER DEFAULT 100"))
+            if "scraped_count_at_reset" not in user_cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN scraped_count_at_reset INTEGER DEFAULT 0"))
             if "is_active" not in user_cols:
                 conn.execute(text("ALTER TABLE users ADD COLUMN is_active BOOLEAN DEFAULT TRUE"))
             if "last_login" not in user_cols:
@@ -525,9 +528,12 @@ def get_all_users_admin() -> list[dict]:
         users = session.scalars(select(User).order_by(User.id)).all()
         result = []
         for u in users:
-            scraped_count = session.scalar(
+            total_scraped = session.scalar(
                 select(func.count(TrademarkRecord.id)).where(TrademarkRecord.requested_by == u.username)
             ) or 0
+            reset_offset = int(u.scraped_count_at_reset or 0)
+            used_quota = max(0, total_scraped - reset_offset)
+
             pending_count = session.scalar(
                 select(func.count(QueueItem.id)).where(
                     QueueItem.requested_by == u.username,
@@ -544,18 +550,20 @@ def get_all_users_admin() -> list[dict]:
                 "full_name": u.full_name or u.username,
                 "is_admin": bool(u.is_admin),
                 "scrape_limit": int(u.scrape_limit or 0),
+                "used_quota": used_quota,
+                "total_scraped": total_scraped,
+                "scraped_count_at_reset": reset_offset,
                 "is_active": bool(u.is_active),
                 "last_login": u.last_login.isoformat() if u.last_login else None,
                 "created_at": u.created_at.isoformat() if u.created_at else None,
-                "total_scraped": scraped_count,
                 "pending_queue": pending_count,
                 "total_queue": total_queue,
             })
         return result
 
 
-def update_user_admin(user_id: int, full_name: str = None, password: str = None, scrape_limit: int = None, is_active: bool = None, is_admin: bool = None) -> dict | None:
-    """Update user properties from admin dashboard."""
+def update_user_admin(user_id: int, full_name: str = None, password: str = None, scrape_limit: int = None, is_active: bool = None, is_admin: bool = None, reset_usage: bool = None) -> dict | None:
+    """Update user properties from admin dashboard and optionally reset quota counter."""
     with SessionLocal.begin() as session:
         user = session.get(User, user_id)
         if not user:
@@ -566,6 +574,18 @@ def update_user_admin(user_id: int, full_name: str = None, password: str = None,
             user.password_hash = bcrypt.hashpw(str(password).strip().encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
         if scrape_limit is not None:
             user.scrape_limit = max(0, int(scrape_limit))
+            # Automatically reset quota baseline when limit is modified (unless explicitly disabled)
+            if reset_usage is not False:
+                current_total = session.scalar(
+                    select(func.count(TrademarkRecord.id)).where(TrademarkRecord.requested_by == user.username)
+                ) or 0
+                user.scraped_count_at_reset = current_total
+        elif reset_usage is True:
+            current_total = session.scalar(
+                select(func.count(TrademarkRecord.id)).where(TrademarkRecord.requested_by == user.username)
+            ) or 0
+            user.scraped_count_at_reset = current_total
+
         if is_active is not None:
             user.is_active = bool(is_active)
         if is_admin is not None:
@@ -578,7 +598,28 @@ def update_user_admin(user_id: int, full_name: str = None, password: str = None,
             "full_name": user.full_name,
             "is_admin": bool(user.is_admin),
             "scrape_limit": int(user.scrape_limit or 0),
+            "scraped_count_at_reset": int(user.scraped_count_at_reset or 0),
             "is_active": bool(user.is_active)
+        }
+
+
+def reset_user_quota_usage(user_id: int) -> dict | None:
+    """Explicitly reset a user's active quota usage counter to 0."""
+    with SessionLocal.begin() as session:
+        user = session.get(User, user_id)
+        if not user:
+            return None
+        current_total = session.scalar(
+            select(func.count(TrademarkRecord.id)).where(TrademarkRecord.requested_by == user.username)
+        ) or 0
+        user.scraped_count_at_reset = current_total
+        session.flush()
+        return {
+            "id": user.id,
+            "username": user.username,
+            "used_quota": 0,
+            "total_scraped": current_total,
+            "scrape_limit": int(user.scrape_limit or 0)
         }
 
 
@@ -600,15 +641,18 @@ def delete_user_admin(user_id: int) -> bool:
 def get_user_scrape_quota_info(username: str) -> dict:
     """Check a user's scrape quota and remaining usage capacity."""
     if not username:
-        return {"used": 0, "limit": 0, "is_unlimited": True, "can_scrape": True, "remaining": 999999}
+        return {"used": 0, "limit": 0, "is_unlimited": True, "can_scrape": True, "remaining": 999999, "total_scraped": 0}
     with SessionLocal() as session:
         user = session.scalar(select(User).where(User.username == username))
         if not user:
-            return {"used": 0, "limit": 0, "is_unlimited": True, "can_scrape": True, "remaining": 999999}
+            return {"used": 0, "limit": 0, "is_unlimited": True, "can_scrape": True, "remaining": 999999, "total_scraped": 0}
 
-        used = session.scalar(
+        total_scraped = session.scalar(
             select(func.count(TrademarkRecord.id)).where(TrademarkRecord.requested_by == username)
         ) or 0
+
+        reset_offset = int(user.scraped_count_at_reset or 0)
+        used = max(0, total_scraped - reset_offset)
 
         is_admin = bool(user.is_admin)
         limit = int(user.scrape_limit or 0)
@@ -622,6 +666,7 @@ def get_user_scrape_quota_info(username: str) -> dict:
             "is_unlimited": is_unlimited,
             "can_scrape": can_scrape,
             "remaining": remaining,
+            "total_scraped": total_scraped,
             "is_admin": is_admin,
             "is_active": bool(user.is_active)
         }

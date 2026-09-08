@@ -147,6 +147,11 @@ function LoginPage({ onLogin, error }) {
 function Dashboard({ user, onLogout, onOpenAdmin }) {
   const [status, setStatus] = useState(emptyStatus)
   const [results, setResults] = useState([])
+  const [quotaInfo, setQuotaInfo] = useState({
+    used: user.used_quota ?? 0,
+    limit: user.scrape_limit ?? 100,
+    is_unlimited: user.is_admin || user.scrape_limit === 0
+  })
   const [mode, setMode] = useState('single')
   const [numbers, setNumbers] = useState('')
   const [query, setQuery] = useState('')
@@ -171,6 +176,22 @@ function Dashboard({ user, onLogout, onOpenAdmin }) {
     if (response.ok) setResults((await response.json()).results || [])
   }
 
+  async function refreshQuota() {
+    try {
+      const res = await fetch('/api/auth/me', { cache: 'no-store' })
+      if (res.ok) {
+        const data = await res.json()
+        if (data?.quota) {
+          setQuotaInfo({
+            used: data.quota.used ?? 0,
+            limit: data.quota.limit ?? 100,
+            is_unlimited: data.quota.is_unlimited ?? false
+          })
+        }
+      }
+    } catch {}
+  }
+
   useEffect(() => {
     let active = true
     let inFlight = false
@@ -179,8 +200,7 @@ function Dashboard({ user, onLogout, onOpenAdmin }) {
       if (inFlight || !active) return
       inFlight = true
       try {
-        await refreshStatus()
-        await refreshResults()
+        await Promise.all([refreshStatus(), refreshResults(), refreshQuota()])
       } catch (err) {
         console.error('Polling error:', err)
       } finally {
@@ -341,13 +361,26 @@ function Dashboard({ user, onLogout, onOpenAdmin }) {
   const displayPdfCount = status.pdf_count || fallbackPdfCount
   const allFilteredSelected = filtered.length > 0 && filtered.every((i) => selectedApps.has(String(i['Application Number'] || '')))
 
+  const isQuotaReached = !quotaInfo.is_unlimited && quotaInfo.limit > 0 && quotaInfo.used >= quotaInfo.limit
+  const isScraperActive = Boolean(status.is_running || (status.pending > 0 && !status.stop_requested && !isQuotaReached))
+
   return <div className="app-shell">
     <header className="topbar">
       <div className="brand-mark">▥</div>
       <div className="brand-copy"><h1>IP India Trademark Intelligence</h1><p>Trademark data and document extraction</p></div>
-      <div className={`run-status ${status.is_running ? 'running' : ''}`}>
+      <div className={`run-status ${isScraperActive ? 'running' : ''}`}>
         <span className="status-indicator-dot" />
-        <span>{status.is_running ? `Scraping #${status.current_app || 'Active'}` : 'System Idle'}</span>
+        <span>
+          {status.is_running
+            ? `Scraping #${status.current_app || 'Active'}`
+            : (status.pending > 0 && !status.stop_requested && !isQuotaReached)
+            ? `Processing Queue (${status.pending} pending)...`
+            : (status.stop_requested && status.pending > 0)
+            ? `Worker Paused (${status.pending} pending)`
+            : isQuotaReached
+            ? 'Quota Limit Reached'
+            : 'System Idle'}
+        </span>
       </div>
 
       <div className="user-badge" title={`Logged in as ${user.username}`}>
@@ -355,7 +388,7 @@ function Dashboard({ user, onLogout, onOpenAdmin }) {
         <div className="user-info-text">
           <span className="user-name">{user.full_name || user.username}</span>
           <span className="user-quota-pill">
-            {user.is_admin ? '👑 Admin (Unlimited)' : `Quota: ${results.length}/${user.scrape_limit || 100}`}
+            {quotaInfo.is_unlimited ? '👑 Admin (Unlimited)' : `Quota: ${quotaInfo.used}/${quotaInfo.limit}`}
           </span>
         </div>
         {user.is_admin && (
@@ -393,17 +426,17 @@ function Dashboard({ user, onLogout, onOpenAdmin }) {
             <button className={mode === 'single' ? 'active' : ''} onClick={() => setMode('single')}>▦ Manual Input</button>
             <button className={mode === 'upload' ? 'active' : ''} onClick={() => setMode('upload')}>▤ Excel Upload</button>
           </div>
-          <button className="pause" disabled={!status.is_running} onClick={stopScraping}>Ⅱ Pause Worker</button>
+          <button className="pause" disabled={!isScraperActive} onClick={stopScraping}>Ⅱ Pause Worker</button>
           {mode === 'single' ? (
             <div className="input-stack">
               <input value={numbers} onChange={(event) => setNumbers(event.target.value)} placeholder="Application Numbers" />
-              <button className="success" disabled={status.is_running} onClick={submitNumbers}>▶ Start Scraper</button>
+              <button className="success" disabled={isScraperActive} onClick={submitNumbers}>▶ Start Scraper</button>
             </div>
           ) : (
             <div className="upload-stack">
               <button className="dropzone" onClick={() => fileInput.current?.click()}>☁ <span>Upload Excel (.xlsx)<small>Use the "trademark Numbers" column</small></span></button>
               <input ref={fileInput} type="file" accept=".xlsx" hidden onChange={uploadFile} />
-              <button className="success" disabled={status.is_running} onClick={startScraping}>▶ Start Scraper</button>
+              <button className="success" disabled={isScraperActive} onClick={startScraping}>▶ Start Scraper</button>
             </div>
           )}
         </section>
@@ -422,15 +455,19 @@ function Dashboard({ user, onLogout, onOpenAdmin }) {
       </aside>
 
       <main className="panel results-panel">
-        {/* Continuous Live Extraction Progress Banner (Shown strictly when scraper is actively running) */}
-        {status.is_running ? (
+        {/* Continuous Live Extraction Progress Banner: Remains visible while scraper is running or data is pending */}
+        {isScraperActive ? (
           <div className="active-scraper-banner">
             <div className="banner-header">
               <div className="banner-title">
                 <span className="live-pulse-dot" />
-                <span>Active Extraction in Progress: <strong>#{status.current_app || (status.pending > 0 ? 'Queue Processing...' : 'Active Task')}</strong></span>
+                <span>
+                  {status.current_app
+                    ? <>Active Extraction in Progress: <strong>#{status.current_app}</strong></>
+                    : <>Active Extraction in Progress: <strong>{status.pending > 0 ? `${status.pending} pending in queue` : 'Active Task'}</strong></>}
+                </span>
               </div>
-              <span className="banner-step-badge">{status.current_step || 'Processing...'}</span>
+              <span className="banner-step-badge">{status.current_step || (status.is_running ? 'Processing...' : 'Queue Processing...')}</span>
             </div>
             <div className="banner-progress-track">
               <div className="banner-progress-bar" />
@@ -497,8 +534,8 @@ function Dashboard({ user, onLogout, onOpenAdmin }) {
                 <th style={{ width: '115px' }}>App No. &amp; Date</th>
                 <th style={{ width: '150px' }}>Trademark (Word Mark)</th>
                 <th style={{ width: '75px', textAlign: 'center' }}>Class</th>
-                <th style={{ width: '210px' }}>Applicant / Proprietor</th>
-                <th>Goods &amp; Services</th>
+                <th style={{ width: '200px' }}>Applicant / Proprietor</th>
+                <th style={{ width: '190px' }}>User Detail &amp; Filing</th>
                 <th style={{ width: '110px' }}>Status</th>
                 <th style={{ width: '160px' }}>PDF Documents</th>
                 <th style={{ width: '65px', textAlign: 'center' }}>Action</th>
@@ -576,8 +613,10 @@ function ResultRow({ item, onOpen, isSelected, onToggleSelect }) {
   const cls = item['Class'] || '-'
   const tm = item['TM Applied For'] || item['Word Mark'] || item['Trade Mark'] || '-'
   const filingDate = item['Filing Date'] || item['Date of Application'] || ''
-  const goods = item['Goods & Service Detail'] || item['Goods/Services Description'] || item['Goods and Services Details'] || item['Description'] || ''
   const tmType = item['TM Type'] || ''
+  const userDetail = item['User Detail'] || item['Modal User Detail'] || ''
+  const filingMode = item['Filing Mode'] || item['Modal Filing Mode'] || ''
+  const validUpto = item['Valid Upto'] || item['Modal Valid Upto'] || ''
 
   return (
     <tr style={{ background: isSelected ? '#eef5ff' : 'transparent' }}>
@@ -611,12 +650,16 @@ function ResultRow({ item, onOpen, isSelected, onToggleSelect }) {
         </div>
       </td>
       <td>
-        <div className="goods-col" title={goods || 'No goods & services description'}>
-          {goods ? (
-            <p className="goods-text">{goods}</p>
+        <div className="user-detail-col" title={`User Detail: ${userDetail || '-'}\nFiling Mode: ${filingMode || '-'}\nValid Upto: ${validUpto || '-'}`}>
+          {userDetail ? (
+            <span className="user-detail-text">{userDetail}</span>
           ) : (
             <span className="goods-placeholder">-</span>
           )}
+          <div className="user-meta-badges">
+            {filingMode && <span className="badge-filing-mode">{filingMode}</span>}
+            {validUpto && validUpto !== '-' && <span className="badge-valid-upto" title={`Valid Upto: ${validUpto}`}>⏱ {validUpto}</span>}
+          </div>
         </div>
       </td>
       <td>

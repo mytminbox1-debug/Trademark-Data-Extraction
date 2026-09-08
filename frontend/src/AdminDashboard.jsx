@@ -22,6 +22,7 @@ export default function AdminDashboard({ currentUser, onBack }) {
   // Edit User Form State
   const [editFullName, setEditFullName] = useState('')
   const [editQuota, setEditQuota] = useState(100)
+  const [editResetUsage, setEditResetUsage] = useState(true)
   const [editIsActive, setEditIsActive] = useState(true)
   const [editIsAdmin, setEditIsAdmin] = useState(false)
   const [editPassword, setEditPassword] = useState('')
@@ -107,6 +108,7 @@ export default function AdminDashboard({ currentUser, onBack }) {
     setEditUser(user)
     setEditFullName(user.full_name || '')
     setEditQuota(user.scrape_limit ?? 100)
+    setEditResetUsage(true)
     setEditIsActive(user.is_active ?? true)
     setEditIsAdmin(user.is_admin ?? false)
     setEditPassword('')
@@ -123,6 +125,7 @@ export default function AdminDashboard({ currentUser, onBack }) {
         body: JSON.stringify({
           full_name: editFullName.trim(),
           scrape_limit: parseInt(editQuota, 10) || 0,
+          reset_usage: editResetUsage,
           is_active: editIsActive,
           is_admin: editIsAdmin,
           password: editPassword.trim() ? editPassword : undefined
@@ -135,6 +138,23 @@ export default function AdminDashboard({ currentUser, onBack }) {
 
       showBanner(`User '${editUser.username}' updated successfully!`, 'success')
       setEditUser(null)
+      loadAllAdminData()
+    } catch (err) {
+      showBanner(`Error: ${err.message}`, 'error')
+    }
+  }
+
+  async function handleResetUserQuota(user) {
+    if (!window.confirm(`Reset active scraping usage count to 0 for user '${user.username}'?`)) {
+      return
+    }
+    try {
+      const res = await fetch(`/api/admin/users/${user.id}/reset-quota`, { method: 'POST' })
+      const data = await res.json()
+      if (!res.ok || !data.success) {
+        return showBanner(data.message || 'Failed to reset quota.', 'error')
+      }
+      showBanner(`Active quota usage successfully reset to 0 for '@${user.username}'!`, 'success')
       loadAllAdminData()
     } catch (err) {
       showBanner(`Error: ${err.message}`, 'error')
@@ -339,7 +359,8 @@ export default function AdminDashboard({ currentUser, onBack }) {
               <tbody>
                 {users.map((user) => {
                   const isUnlimited = user.is_admin || user.scrape_limit === 0
-                  const used = user.total_scraped || 0
+                  const used = user.used_quota !== undefined ? user.used_quota : (user.total_scraped || 0)
+                  const totalLifetime = user.total_scraped || 0
                   const limit = user.scrape_limit || 0
                   const pct = isUnlimited ? 0 : Math.min(100, Math.round((used / limit) * 100))
 
@@ -377,8 +398,11 @@ export default function AdminDashboard({ currentUser, onBack }) {
                         )}
                       </td>
                       <td>
-                        <span className="hit-count"><strong>{used}</strong> records extracted</span>
-                        {user.pending_queue > 0 && <small className="pending-hint">({user.pending_queue} queued)</small>}
+                        <div className="hit-count-wrap">
+                          <span className="hit-count"><strong>{used}</strong> / {isUnlimited ? '∞' : limit} active</span>
+                          <small className="lifetime-count">({totalLifetime} lifetime records)</small>
+                          {user.pending_queue > 0 && <small className="pending-hint">({user.pending_queue} queued)</small>}
+                        </div>
                       </td>
                       <td>
                         <span className={`status-badge ${user.is_active ? 'active' : 'disabled'}`}>
@@ -398,6 +422,13 @@ export default function AdminDashboard({ currentUser, onBack }) {
                             title="Edit User & Quota"
                           >
                             ✏️ Edit Limit
+                          </button>
+                          <button
+                            className="btn-reset-user-quota"
+                            onClick={() => handleResetUserQuota(user)}
+                            title="Reset active usage count to 0"
+                          >
+                            ↻ Reset Usage
                           </button>
                           {user.id !== currentUser?.id && (
                             <button
@@ -546,7 +577,8 @@ export default function AdminDashboard({ currentUser, onBack }) {
 
           <div className="analytics-grid">
             {users.map((u) => {
-              const used = u.total_scraped || 0
+              const used = u.used_quota !== undefined ? u.used_quota : (u.total_scraped || 0)
+              const totalLifetime = u.total_scraped || 0
               const limit = u.scrape_limit || 0
               const isUnl = u.is_admin || limit === 0
               const pct = isUnl ? 0 : Math.min(100, Math.round((used / limit) * 100))
@@ -566,23 +598,23 @@ export default function AdminDashboard({ currentUser, onBack }) {
 
                   <div className="user-stat-metrics">
                     <div className="stat-metric-item">
-                      <span>Total Extracted</span>
-                      <b>{used}</b>
+                      <span>Active Quota Used</span>
+                      <b>{used} / {isUnl ? '∞' : limit}</b>
+                    </div>
+                    <div className="stat-metric-item">
+                      <span>Lifetime Extracted</span>
+                      <b>{totalLifetime}</b>
                     </div>
                     <div className="stat-metric-item">
                       <span>Queue In Flight</span>
                       <b>{u.pending_queue || 0}</b>
-                    </div>
-                    <div className="stat-metric-item">
-                      <span>Assigned Quota</span>
-                      <b>{isUnl ? 'Unlimited' : `${limit} max`}</b>
                     </div>
                   </div>
 
                   {!isUnl && (
                     <div className="stat-progress-bar">
                       <div className="stat-progress-labels">
-                        <span>Quota Utilization</span>
+                        <span>Active Quota Utilization</span>
                         <b>{pct}% ({used}/{limit})</b>
                       </div>
                       <div className="stat-track">
@@ -706,6 +738,17 @@ export default function AdminDashboard({ currentUser, onBack }) {
                   onChange={(e) => setEditQuota(e.target.value)}
                 />
                 <small>Set to 0 for unlimited scraping capacity.</small>
+              </div>
+
+              <div className="form-group-checkbox" style={{ backgroundColor: 'rgba(99, 102, 241, 0.08)', padding: '10px 14px', borderRadius: '8px', border: '1px solid rgba(99, 102, 241, 0.2)' }}>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={editResetUsage}
+                    onChange={(e) => setEditResetUsage(e.target.checked)}
+                  />
+                  <span><strong>↻ Reset active usage count to 0</strong> (gives fresh quota of {editQuota} records)</span>
+                </label>
               </div>
 
               <div className="form-group">
