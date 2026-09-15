@@ -23,7 +23,9 @@ from backend.database import (
     add_activity_log, get_activity_logs, clear_activity_logs,
     update_scraper_status_db, get_scraper_status_db,
     get_all_users_admin, update_user_admin, reset_user_quota_usage, delete_user_admin,
-    get_user_scrape_quota_info, get_active_auth_config, set_active_auth_config,
+    get_user_scrape_quota_info, get_all_auth_configs, get_available_auth_configs,
+    add_or_update_auth_config, delete_auth_config, toggle_auth_config,
+    get_active_auth_config, set_active_auth_config,
     get_system_stats_admin,
 )
 from backend.auth_handler import test_gmail_imap_connection
@@ -1020,6 +1022,83 @@ def admin_delete_user(user_id: int):
     return jsonify({"success": True, "message": "User and their associated records deleted successfully."})
 
 
+# ---- Multi-Account Gmail OTP Pool API Endpoints ----
+
+@app.route("/api/admin/auth-configs", methods=["GET"])
+@admin_required
+def admin_get_all_auth_configs():
+    configs = get_all_auth_configs()
+    return jsonify({"success": True, "configs": configs})
+
+
+@app.route("/api/admin/auth-configs", methods=["POST"])
+@admin_required
+def admin_add_auth_config():
+    data = request.json or {}
+    email = str(data.get("email", "")).strip()
+    app_password = str(data.get("app_password", "")).strip()
+    mobile = str(data.get("mobile", "")).strip()
+    username = get_current_username()
+
+    if not email or "@" not in email:
+        return jsonify({"success": False, "message": "Valid Gmail address is required."}), 400
+    if not app_password:
+        return jsonify({"success": False, "message": "Gmail App Password is required."}), 400
+
+    saved = add_or_update_auth_config(email=email, app_password=app_password, mobile=mobile, updated_by=username)
+    return jsonify({
+        "success": True,
+        "message": f"Gmail account '{email}' added/updated in OTP authentication pool!",
+        "config": saved
+    })
+
+
+@app.route("/api/admin/auth-configs/<int:config_id>/toggle", methods=["PUT"])
+@admin_required
+def admin_toggle_auth_config(config_id: int):
+    data = request.json or {}
+    is_active = bool(data.get("is_active", True))
+    ok = toggle_auth_config(config_id, is_active)
+    if not ok:
+        return jsonify({"success": False, "message": "Account not found in pool."}), 404
+
+    state_desc = "activated" if is_active else "disabled"
+    return jsonify({"success": True, "message": f"Account status has been {state_desc}."})
+
+
+@app.route("/api/admin/auth-configs/<int:config_id>", methods=["DELETE"])
+@admin_required
+def admin_delete_auth_config(config_id: int):
+    ok = delete_auth_config(config_id)
+    if not ok:
+        return jsonify({"success": False, "message": "Account not found."}), 404
+    return jsonify({"success": True, "message": "Account removed from authentication pool."})
+
+
+@app.route("/api/admin/auth-configs/test", methods=["POST"])
+@admin_required
+def admin_test_auth_config_pool():
+    data = request.json or {}
+    email = str(data.get("email", "")).strip()
+    app_password = str(data.get("app_password", "")).strip()
+
+    if not email or "@" not in email:
+        return jsonify({"success": False, "message": "Valid Gmail address is required."}), 400
+
+    if not app_password:
+        # Search password from DB if not passed in cleartext
+        with SessionLocal() as session:
+            row = session.scalar(select(SystemAuthConfig).where(SystemAuthConfig.email == email))
+            if row:
+                app_password = row.app_password
+
+    if not app_password:
+        return jsonify({"success": False, "message": "App password not found or provided."}), 400
+
+    ok, msg = test_gmail_imap_connection(email, app_password)
+    return jsonify({"success": ok, "message": msg})
+
+
 @app.route("/api/admin/auth-config", methods=["GET"])
 @admin_required
 def admin_get_auth_config():
@@ -1058,9 +1137,9 @@ def admin_save_auth_config():
         "config": {
             "email": saved["email"],
             "mobile": saved["mobile"],
-            "is_custom": saved["is_custom"],
-            "updated_at": saved["updated_at"],
-            "updated_by": saved["updated_by"]
+            "is_custom": saved.get("is_custom", True),
+            "updated_at": saved.get("updated_at"),
+            "updated_by": saved.get("updated_by")
         }
     })
 
@@ -1068,19 +1147,7 @@ def admin_save_auth_config():
 @app.route("/api/admin/auth-config/test", methods=["POST"])
 @admin_required
 def admin_test_auth_config():
-    data = request.json or {}
-    email = str(data.get("email", "")).strip()
-    app_password = str(data.get("app_password", "")).strip()
-
-    if not email or "@" not in email:
-        return jsonify({"success": False, "message": "Valid Gmail address is required."}), 400
-    if not app_password:
-        current = get_active_auth_config()
-        if current.get("email") == email:
-            app_password = current.get("app_password")
-
-    ok, msg = test_gmail_imap_connection(email, app_password)
-    return jsonify({"success": ok, "message": msg})
+    return admin_test_auth_config_pool()
 
 
 # Serve React static assets

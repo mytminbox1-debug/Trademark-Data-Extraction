@@ -27,16 +27,34 @@ export default function AdminDashboard({ currentUser, onBack }) {
   const [editIsAdmin, setEditIsAdmin] = useState(false)
   const [editPassword, setEditPassword] = useState('')
 
-  // OTP Config Form State
-  const [otpEmail, setOtpEmail] = useState('')
-  const [otpPassword, setOtpPassword] = useState('')
-  const [otpMobile, setOtpMobile] = useState('')
-  const [testingOtp, setTestingOtp] = useState(false)
-  const [testResult, setTestResult] = useState(null)
-  const [savingOtp, setSavingOtp] = useState(false)
+  // Multi-Account OTP Pool States
+  const [authConfigs, setAuthConfigs] = useState([])
+  const [newOtpEmail, setNewOtpEmail] = useState('')
+  const [newOtpPassword, setNewOtpPassword] = useState('')
+  const [newOtpMobile, setNewOtpMobile] = useState('')
+  const [testingNewOtp, setTestingNewOtp] = useState(false)
+  const [newTestResult, setNewTestResult] = useState(null)
+  const [addingOtp, setAddingOtp] = useState(false)
+  const [testingAccountId, setTestingAccountId] = useState(null)
+  const [accountTestResults, setAccountTestResults] = useState({})
 
   useEffect(() => {
     loadAllAdminData()
+  }, [])
+
+  // Realtime ticker for live cooldown countdowns
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setAuthConfigs((prevConfigs) =>
+        prevConfigs.map((cfg) => {
+          if (cfg.cooldown_remaining_sec > 0) {
+            return { ...cfg, cooldown_remaining_sec: cfg.cooldown_remaining_sec - 1 }
+          }
+          return cfg
+        })
+      )
+    }, 1000)
+    return () => clearInterval(timer)
   }, [])
 
   function showBanner(text, type = 'success') {
@@ -47,18 +65,16 @@ export default function AdminDashboard({ currentUser, onBack }) {
   async function loadAllAdminData() {
     setLoading(true)
     try {
-      const [resStats, resUsers, resAuth] = await Promise.all([
+      const [resStats, resUsers, resAuthList] = await Promise.all([
         fetch('/api/admin/stats').then((r) => r.json()),
         fetch('/api/admin/users').then((r) => r.json()),
-        fetch('/api/admin/auth-config').then((r) => r.json())
+        fetch('/api/admin/auth-configs').then((r) => r.json())
       ])
 
       if (resStats.success) setStats(resStats.stats)
       if (resUsers.success) setUsers(resUsers.users)
-      if (resAuth.success) {
-        setAuthConfig(resAuth.config)
-        setOtpEmail(resAuth.config.email || '')
-        setOtpMobile(resAuth.config.mobile || '')
+      if (resAuthList.success) {
+        setAuthConfigs(resAuthList.configs || [])
       }
     } catch (err) {
       console.error('Error loading admin data:', err)
@@ -180,63 +196,128 @@ export default function AdminDashboard({ currentUser, onBack }) {
     }
   }
 
-  async function handleTestOtpConnection() {
-    if (!otpEmail.trim()) {
-      return showBanner('Please enter a Gmail address.', 'error')
+  async function handleTestNewAccount() {
+    if (!newOtpEmail.trim() || !newOtpPassword.trim()) {
+      return showBanner('Please enter a Gmail address and 16-character App Password to test.', 'error')
     }
-    setTestingOtp(true)
-    setTestResult(null)
+    setTestingNewOtp(true)
+    setNewTestResult(null)
 
     try {
-      const res = await fetch('/api/admin/auth-config/test', {
+      const res = await fetch('/api/admin/auth-configs/test', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email: otpEmail.trim(),
-          app_password: otpPassword.trim()
+          email: newOtpEmail.trim(),
+          app_password: newOtpPassword.trim()
         })
       })
       const data = await res.json()
-      setTestResult({
+      setNewTestResult({
         success: data.success,
-        message: data.message || (data.success ? 'Connection verified!' : 'Connection failed.')
+        message: data.message || (data.success ? 'Connection verified successfully!' : 'Connection test failed.')
       })
     } catch (err) {
-      setTestResult({ success: false, message: `Test error: ${err.message}` })
+      setNewTestResult({ success: false, message: `Test error: ${err.message}` })
     } finally {
-      setTestingOtp(false)
+      setTestingNewOtp(false)
     }
   }
 
-  async function handleSaveOtpConfig(e) {
+  async function handleAddAccountToPool(e) {
     e.preventDefault()
-    if (!otpEmail.trim() || !otpPassword.trim()) {
+    if (!newOtpEmail.trim() || !newOtpPassword.trim()) {
       return showBanner('Gmail address and App Password are both required.', 'error')
     }
-    setSavingOtp(true)
+    setAddingOtp(true)
 
     try {
-      const res = await fetch('/api/admin/auth-config', {
+      const res = await fetch('/api/admin/auth-configs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email: otpEmail.trim(),
-          app_password: otpPassword.trim(),
-          mobile: otpMobile.trim()
+          email: newOtpEmail.trim(),
+          app_password: newOtpPassword.trim(),
+          mobile: newOtpMobile.trim()
         })
       })
       const data = await res.json()
       if (!res.ok || !data.success) {
-        return showBanner(data.message || 'Failed to save OTP configuration.', 'error')
+        return showBanner(data.message || 'Failed to add account to pool.', 'error')
       }
 
-      showBanner(data.message || 'Gmail OTP configuration saved and activated!', 'success')
-      setOtpPassword('')
+      showBanner(data.message || `Account '${newOtpEmail}' added to pool!`, 'success')
+      setNewOtpEmail('')
+      setNewOtpPassword('')
+      setNewOtpMobile('')
+      setNewTestResult(null)
       loadAllAdminData()
     } catch (err) {
       showBanner(`Error: ${err.message}`, 'error')
     } finally {
-      setSavingOtp(false)
+      setAddingOtp(false)
+    }
+  }
+
+  async function handleToggleAccount(config) {
+    if (!config.id) return
+    try {
+      const res = await fetch(`/api/admin/auth-configs/${config.id}/toggle`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_active: !config.is_active })
+      })
+      const data = await res.json()
+      if (!res.ok || !data.success) {
+        return showBanner(data.message || 'Failed to toggle account.', 'error')
+      }
+      showBanner(`Account '${config.email}' ${!config.is_active ? 'activated' : 'disabled'}.`, 'success')
+      loadAllAdminData()
+    } catch (err) {
+      showBanner(`Error: ${err.message}`, 'error')
+    }
+  }
+
+  async function handleDeleteAccount(config) {
+    if (!config.id) return
+    if (!window.confirm(`Are you sure you want to remove account '${config.email}' from the OTP pool?`)) {
+      return
+    }
+    try {
+      const res = await fetch(`/api/admin/auth-configs/${config.id}`, { method: 'DELETE' })
+      const data = await res.json()
+      if (!res.ok || !data.success) {
+        return showBanner(data.message || 'Failed to delete account.', 'error')
+      }
+      showBanner(`Account '${config.email}' removed from pool.`, 'success')
+      loadAllAdminData()
+    } catch (err) {
+      showBanner(`Error: ${err.message}`, 'error')
+    }
+  }
+
+  async function handleTestAccount(config) {
+    setTestingAccountId(config.id)
+    try {
+      const res = await fetch('/api/admin/auth-configs/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: config.email })
+      })
+      const data = await res.json()
+      setAccountTestResults((prev) => ({
+        ...prev,
+        [config.id]: { success: data.success, message: data.message }
+      }))
+      showBanner(data.success ? `IMAP connection verified for '${config.email}'!` : `Connection failed: ${data.message}`, data.success ? 'success' : 'error')
+    } catch (err) {
+      setAccountTestResults((prev) => ({
+        ...prev,
+        [config.id]: { success: false, message: err.message }
+      }))
+      showBanner(`Test error for ${config.email}: ${err.message}`, 'error')
+    } finally {
+      setTestingAccountId(null)
     }
   }
 
@@ -450,78 +531,194 @@ export default function AdminDashboard({ currentUser, onBack }) {
         </div>
       )}
 
-      {/* TAB 2: GMAIL OTP CONFIGURATION */}
+      {/* TAB 2: MULTI-ACCOUNT GMAIL OTP POOL */}
       {activeTab === 'otp' && (
         <div className="admin-tab-content">
           <div className="tab-header">
             <div>
-              <h2>Gmail OTP Auto-Authentication Settings</h2>
+              <h2>Multi-Account Gmail OTP Pool &amp; Auto-Rotation</h2>
               <p>
-                Configure the Gmail account and App Password used by the background scraper to automatically fetch IP India login OTPs.
+                Configure multiple active Gmail accounts with Google App Passwords. When IP India portal triggers a 90-second wait or rate limit on one email, the scraper automatically swaps to the next active Gmail account with <b>zero wait time</b>.
+              </p>
+            </div>
+          </div>
+
+          {/* Realtime Pool Metrics */}
+          <div className="pool-metrics-grid">
+            <div className="pool-metric-card">
+              <span className="metric-icon">📬</span>
+              <div>
+                <h4>Total Accounts</h4>
+                <b>{authConfigs.length}</b>
+              </div>
+            </div>
+            <div className="pool-metric-card ready">
+              <span className="metric-icon">🟢</span>
+              <div>
+                <h4>Ready Now (0s)</h4>
+                <b>{authConfigs.filter(c => c.is_active && (!c.cooldown_remaining_sec || c.cooldown_remaining_sec === 0)).length}</b>
+              </div>
+            </div>
+            <div className="pool-metric-card cooldown">
+              <span className="metric-icon">⏳</span>
+              <div>
+                <h4>In Cooldown</h4>
+                <b>{authConfigs.filter(c => c.is_active && c.cooldown_remaining_sec > 0).length}</b>
+              </div>
+            </div>
+            <div className="pool-metric-card failover">
+              <span className="metric-icon">⚡</span>
+              <div>
+                <h4>Rotation Mode</h4>
+                <b style={{ fontSize: '13px', color: '#86efac' }}>Zero-Delay Auto Failover</b>
+              </div>
+            </div>
+          </div>
+
+          {/* Zero Cooldown Explanation Banner */}
+          <div className="failover-explainer-banner">
+            <div className="explainer-icon">🚀</div>
+            <div className="explainer-content">
+              <h4>Continuous 24/7 Scraping with Multi-Account Pool</h4>
+              <p>
+                IP India blocks an email for 90 seconds if a previous session was terminated uncleanly. With <b>2 or more active Gmail accounts</b> in this pool, the scraper seamlessly swaps to the next account the instant a cooldown is detected, eliminating all waiting periods.
               </p>
             </div>
           </div>
 
           <div className="otp-config-layout">
-            {/* Active Config Card */}
-            <div className="active-otp-box">
-              <h3>Current Active Authentication Profile</h3>
-              <div className="profile-row">
-                <b>Active Email:</b>
-                <span className="profile-val email">{authConfig?.email || 'None configured'}</span>
+            {/* Left Box: Active Pool Accounts Table */}
+            <div className="otp-pool-table-box">
+              <div className="pool-box-header">
+                <h3>Active Gmail Accounts in Pool ({authConfigs.length})</h3>
+                <button className="btn-refresh-pool" onClick={loadAllAdminData} title="Refresh Pool">↻ Refresh</button>
               </div>
-              <div className="profile-row">
-                <b>App Password:</b>
-                <span className="profile-val pass">{authConfig?.app_password_masked || '••••••••••••'}</span>
-              </div>
-              {authConfig?.mobile && (
-                <div className="profile-row">
-                  <b>Fallback Mobile:</b>
-                  <span className="profile-val">{authConfig.mobile}</span>
-                </div>
-              )}
-              <div className="profile-row">
-                <b>Config Source:</b>
-                <span className="profile-badge">{authConfig?.is_custom ? '✓ Database Override' : '⚙ Environment (.env)'}</span>
-              </div>
-              {authConfig?.updated_at && (
-                <div className="profile-row">
-                  <b>Last Updated:</b>
-                  <span>{new Date(authConfig.updated_at).toLocaleString()} by {authConfig.updated_by || 'Admin'}</span>
-                </div>
-              )}
 
-              <div className="active-status-banner">
-                <span className="status-dot pulse" />
-                <span>Auto-OTP background listener ready on this account</span>
-              </div>
+              {authConfigs.length === 0 ? (
+                <div className="empty-pool-state">
+                  <p>No Gmail accounts configured yet. Add your first account using the form on the right.</p>
+                </div>
+              ) : (
+                <div className="pool-table-wrap">
+                  <table className="pool-table">
+                    <thead>
+                      <tr>
+                        <th>Account Email</th>
+                        <th>App Password</th>
+                        <th>Status / Cooldown</th>
+                        <th>Last Used</th>
+                        <th>Active</th>
+                        <th style={{ textAlign: 'center' }}>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {authConfigs.map((cfg, idx) => {
+                        const isCooling = cfg.is_active && (cfg.cooldown_remaining_sec > 0)
+                        const testStatus = accountTestResults[cfg.id]
+
+                        return (
+                          <tr key={cfg.id || idx} className={!cfg.is_active ? 'row-disabled' : isCooling ? 'row-cooling' : 'row-ready'}>
+                            <td>
+                              <div className="account-email-cell">
+                                <span className="account-avatar">{(cfg.email[0] || 'G').toUpperCase()}</span>
+                                <div>
+                                  <b className="account-email-text">{cfg.email}</b>
+                                  {cfg.mobile && <small className="account-mobile-text">📱 {cfg.mobile}</small>}
+                                  {cfg.updated_by === 'env' && <span className="badge-env">.env</span>}
+                                </div>
+                              </div>
+                            </td>
+                            <td>
+                              <span className="masked-pass-text">{cfg.app_password_masked || '••••••••••••'}</span>
+                            </td>
+                            <td>
+                              {!cfg.is_active ? (
+                                <span className="pool-status-badge disabled">⚪ Disabled</span>
+                              ) : isCooling ? (
+                                <span className="pool-status-badge cooldown pulse">
+                                  ⏳ Cooldown ({cfg.cooldown_remaining_sec}s)
+                                </span>
+                              ) : (
+                                <span className="pool-status-badge ready">
+                                  🟢 Ready (0s)
+                                </span>
+                              )}
+                            </td>
+                            <td>
+                              <span className="last-used-time">
+                                {cfg.last_used ? new Date(cfg.last_used).toLocaleTimeString() : 'Never'}
+                              </span>
+                            </td>
+                            <td>
+                              <label className="pool-switch">
+                                <input
+                                  type="checkbox"
+                                  checked={cfg.is_active}
+                                  onChange={() => handleToggleAccount(cfg)}
+                                />
+                                <span className="switch-slider" />
+                              </label>
+                            </td>
+                            <td style={{ textAlign: 'center' }}>
+                              <div className="pool-action-btns">
+                                <button
+                                  className="btn-pool-test"
+                                  onClick={() => handleTestAccount(cfg)}
+                                  disabled={testingAccountId === cfg.id}
+                                  title="Test Gmail IMAP Connection"
+                                >
+                                  {testingAccountId === cfg.id ? 'Testing...' : '🔌 Test'}
+                                </button>
+                                {cfg.id > 0 && (
+                                  <button
+                                    className="btn-pool-delete"
+                                    onClick={() => handleDeleteAccount(cfg)}
+                                    title="Remove Account from Pool"
+                                  >
+                                    🗑️
+                                  </button>
+                                )}
+                              </div>
+                              {testStatus && (
+                                <div className={`mini-test-msg ${testStatus.success ? 'success' : 'error'}`}>
+                                  {testStatus.success ? '✓ OK' : '✕ Error'}
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
 
-            {/* Edit / Switch Form */}
-            <form className="otp-form-box" onSubmit={handleSaveOtpConfig}>
-              <h3>Switch / Enter New Gmail Credentials</h3>
+            {/* Right Box: Add New Account to Pool Form */}
+            <form className="otp-form-box" onSubmit={handleAddAccountToPool}>
+              <h3>➕ Add Gmail Account to Pool</h3>
               <p className="form-hint">
-                Enter your Gmail address and 16-character <strong>Google App Password</strong> (from your Google Account Security settings).
+                Enter Gmail address and 16-character <strong>Google App Password</strong> (generated from Google Account &gt; Security &gt; App Passwords).
               </p>
 
               <div className="form-group">
-                <label>Gmail Address for IP India OTP:</label>
+                <label>Gmail Address for IP India OTP: *</label>
                 <input
                   type="email"
-                  placeholder="e.g. yourname@gmail.com"
-                  value={otpEmail}
-                  onChange={(e) => setOtpEmail(e.target.value)}
+                  placeholder="e.g. yoursecondgmail@gmail.com"
+                  value={newOtpEmail}
+                  onChange={(e) => setNewOtpEmail(e.target.value)}
                   required
                 />
               </div>
 
               <div className="form-group">
-                <label>Gmail 16-Character App Password:</label>
+                <label>Gmail 16-Character App Password: *</label>
                 <input
                   type="password"
                   placeholder="Enter 16-character App Password (e.g. abcd efgh ijkl mnop)"
-                  value={otpPassword}
-                  onChange={(e) => setOtpPassword(e.target.value)}
+                  value={newOtpPassword}
+                  onChange={(e) => setNewOtpPassword(e.target.value)}
                   required
                 />
                 <small>Generated from: Google Account &gt; Security &gt; 2-Step Verification &gt; App Passwords</small>
@@ -532,14 +729,14 @@ export default function AdminDashboard({ currentUser, onBack }) {
                 <input
                   type="text"
                   placeholder="e.g. 9876543210"
-                  value={otpMobile}
-                  onChange={(e) => setOtpMobile(e.target.value)}
+                  value={newOtpMobile}
+                  onChange={(e) => setNewOtpMobile(e.target.value)}
                 />
               </div>
 
-              {testResult && (
-                <div className={`test-result-box ${testResult.success ? 'success' : 'error'}`}>
-                  {testResult.success ? '✓' : '⚠️'} {testResult.message}
+              {newTestResult && (
+                <div className={`test-result-box ${newTestResult.success ? 'success' : 'error'}`}>
+                  {newTestResult.success ? '✓' : '⚠️'} {newTestResult.message}
                 </div>
               )}
 
@@ -547,17 +744,17 @@ export default function AdminDashboard({ currentUser, onBack }) {
                 <button
                   type="button"
                   className="btn-test-imap"
-                  onClick={handleTestOtpConnection}
-                  disabled={testingOtp}
+                  onClick={handleTestNewAccount}
+                  disabled={testingNewOtp}
                 >
-                  {testingOtp ? 'Testing Connection...' : '🔌 Test IMAP Connection'}
+                  {testingNewOtp ? 'Testing Connection...' : '🔌 Test Connection First'}
                 </button>
                 <button
                   type="submit"
                   className="btn-save-otp"
-                  disabled={savingOtp}
+                  disabled={addingOtp}
                 >
-                  {savingOtp ? 'Saving...' : '💾 Save & Activate Profile'}
+                  {addingOtp ? 'Adding...' : '➕ Add Account to Pool'}
                 </button>
               </div>
             </form>

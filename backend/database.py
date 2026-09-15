@@ -1,7 +1,7 @@
 """PostgreSQL persistence for queue records, extracted trademark data, and users."""
 import json
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 import bcrypt
 import pandas as pd
@@ -38,6 +38,8 @@ class SystemAuthConfig(Base):
     app_password: Mapped[str] = mapped_column(String(128), nullable=False)
     mobile: Mapped[str] = mapped_column(String(32), default="")
     is_active: Mapped[bool] = mapped_column(default=True)
+    cooldown_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
     updated_by: Mapped[str] = mapped_column(String(64), default="")
 
@@ -138,9 +140,20 @@ def _auto_migrate() -> None:
             if "last_login" not in user_cols:
                 conn.execute(text("ALTER TABLE users ADD COLUMN last_login TIMESTAMP WITH TIME ZONE"))
 
-    # Create system_auth_config table if it doesn't exist
+    # Create system_auth_config table if it doesn't exist or add missing columns
     if "system_auth_config" not in insp.get_table_names():
         SystemAuthConfig.__table__.create(engine)
+    else:
+        auth_cols = [c["name"] for c in insp.get_columns("system_auth_config")]
+        with engine.begin() as conn:
+            if "is_active" not in auth_cols:
+                conn.execute(text("ALTER TABLE system_auth_config ADD COLUMN is_active BOOLEAN DEFAULT TRUE"))
+            if "cooldown_until" not in auth_cols:
+                conn.execute(text("ALTER TABLE system_auth_config ADD COLUMN cooldown_until TIMESTAMP WITH TIME ZONE"))
+            if "last_used" not in auth_cols:
+                conn.execute(text("ALTER TABLE system_auth_config ADD COLUMN last_used TIMESTAMP WITH TIME ZONE"))
+            if "updated_by" not in auth_cols:
+                conn.execute(text("ALTER TABLE system_auth_config ADD COLUMN updated_by VARCHAR(64) DEFAULT ''"))
 
     # Add stop_requested column to scraper_status if missing
     if "scraper_status" in insp.get_table_names():
@@ -705,28 +718,232 @@ def get_user_scrape_quota_info(username: str) -> dict:
         }
 
 
-# ---- Dynamic Gmail OTP Auth Configuration ----
+# ---- Dynamic Gmail OTP Multi-Account Pool & Rotation ----
 
-def get_active_auth_config() -> dict:
-    """Retrieve the currently active Gmail OTP credentials from database or fall back to .env config."""
+def get_all_auth_configs() -> list[dict]:
+    """Retrieve all Gmail OTP credentials with cooldown status and masked passwords."""
     from backend.config import EMAIL, APP_PASSWORD, MOBILE
+    now = datetime.now(timezone.utc)
+    results = []
     try:
         with SessionLocal() as session:
-            row = session.scalar(
-                select(SystemAuthConfig).where(SystemAuthConfig.is_active == True).order_by(SystemAuthConfig.id.desc())
-            )
-            if row and row.email and row.app_password:
-                return {
-                    "email": row.email,
-                    "app_password": row.app_password,
-                    "mobile": row.mobile or MOBILE or "",
-                    "is_custom": True,
-                    "updated_at": row.updated_at.isoformat() if row.updated_at else None,
-                    "updated_by": row.updated_by or ""
-                }
+            rows = session.scalars(select(SystemAuthConfig).order_by(SystemAuthConfig.id.asc())).all()
+            for r in rows:
+                raw_pass = r.app_password or ""
+                masked_pass = f"•••• •••• •••• {raw_pass[-4:]}" if len(raw_pass) >= 4 else "••••••••"
+
+                cooldown_sec = 0
+                if r.cooldown_until:
+                    cd_time = r.cooldown_until if r.cooldown_until.tzinfo else r.cooldown_until.replace(tzinfo=timezone.utc)
+                    diff = (cd_time - now).total_seconds()
+                    if diff > 0:
+                        cooldown_sec = int(diff)
+
+                results.append({
+                    "id": r.id,
+                    "email": r.email,
+                    "mobile": r.mobile or "",
+                    "app_password_masked": masked_pass,
+                    "is_active": bool(r.is_active),
+                    "cooldown_until": r.cooldown_until.isoformat() if r.cooldown_until else None,
+                    "cooldown_remaining_sec": cooldown_sec,
+                    "last_used": r.last_used.isoformat() if r.last_used else None,
+                    "updated_at": r.updated_at.isoformat() if r.updated_at else None,
+                    "updated_by": r.updated_by or ""
+                })
+    except Exception as e:
+        print(f"[WARN] Error fetching auth configs: {e}")
+
+    # Fallback to .env representation if database pool is empty
+    if not results and EMAIL and APP_PASSWORD:
+        raw_pass = APP_PASSWORD.strip()
+        masked_pass = f"•••• •••• •••• {raw_pass[-4:]}" if len(raw_pass) >= 4 else "••••••••"
+        results.append({
+            "id": 0,
+            "email": EMAIL.strip(),
+            "mobile": MOBILE or "",
+            "app_password_masked": masked_pass,
+            "is_active": True,
+            "cooldown_until": None,
+            "cooldown_remaining_sec": 0,
+            "last_used": None,
+            "updated_at": None,
+            "updated_by": "env"
+        })
+
+    return results
+
+
+def get_available_auth_configs() -> list[dict]:
+    """
+    Retrieve active Gmail credentials sorted for rotation.
+    Accounts ready right now (0s cooldown) are prioritized first (sorted by least recently used),
+    followed by accounts currently cooling down (sorted by nearest cooldown expiry).
+    """
+    from backend.config import EMAIL, APP_PASSWORD, MOBILE
+    now = datetime.now(timezone.utc)
+    accounts = []
+
+    try:
+        with SessionLocal() as session:
+            rows = session.scalars(
+                select(SystemAuthConfig).where(SystemAuthConfig.is_active == True)
+            ).all()
+
+            for r in rows:
+                if not r.email or not r.app_password:
+                    continue
+                cooldown_sec = 0
+                if r.cooldown_until:
+                    cd_time = r.cooldown_until if r.cooldown_until.tzinfo else r.cooldown_until.replace(tzinfo=timezone.utc)
+                    diff = (cd_time - now).total_seconds()
+                    if diff > 0:
+                        cooldown_sec = int(diff)
+
+                accounts.append({
+                    "id": r.id,
+                    "email": r.email.strip(),
+                    "app_password": r.app_password.strip(),
+                    "mobile": (r.mobile or "").strip(),
+                    "cooldown_remaining_sec": cooldown_sec,
+                    "last_used": r.last_used or datetime.min.replace(tzinfo=timezone.utc),
+                    "is_custom": True
+                })
+    except Exception as e:
+        print(f"[WARN] Error loading available auth configs: {e}")
+
+    if not accounts and EMAIL and APP_PASSWORD:
+        accounts.append({
+            "id": 0,
+            "email": EMAIL.strip(),
+            "app_password": APP_PASSWORD.strip(),
+            "mobile": (MOBILE or "").strip(),
+            "cooldown_remaining_sec": 0,
+            "last_used": datetime.min.replace(tzinfo=timezone.utc),
+            "is_custom": False
+        })
+
+    ready_accounts = [a for a in accounts if a["cooldown_remaining_sec"] == 0]
+    cooling_accounts = [a for a in accounts if a["cooldown_remaining_sec"] > 0]
+
+    ready_accounts.sort(key=lambda a: a["last_used"])
+    cooling_accounts.sort(key=lambda a: a["cooldown_remaining_sec"])
+
+    return ready_accounts + cooling_accounts
+
+
+def mark_auth_config_cooldown(email: str, cooldown_seconds: int) -> None:
+    """Mark an account as cooling down in the database."""
+    if not email or cooldown_seconds <= 0:
+        return
+    now = datetime.now(timezone.utc)
+    until = now + timedelta(seconds=cooldown_seconds)
+    try:
+        with SessionLocal.begin() as session:
+            rows = session.scalars(select(SystemAuthConfig).where(SystemAuthConfig.email == email.strip())).all()
+            for r in rows:
+                r.cooldown_until = until
+    except Exception as e:
+        print(f"[WARN] Error marking cooldown for {email}: {e}")
+
+
+def mark_auth_config_used(email: str) -> None:
+    """Record that an account was successfully used for authentication."""
+    if not email:
+        return
+    now = datetime.now(timezone.utc)
+    try:
+        with SessionLocal.begin() as session:
+            rows = session.scalars(select(SystemAuthConfig).where(SystemAuthConfig.email == email.strip())).all()
+            for r in rows:
+                r.last_used = now
+                r.cooldown_until = None
     except Exception:
         pass
 
+
+def add_or_update_auth_config(email: str, app_password: str, mobile: str = "", updated_by: str = "") -> dict:
+    """Add a new Gmail OTP account to the pool or update an existing one."""
+    clean_email = str(email).strip()
+    clean_pass = str(app_password).replace(" ", "").strip()
+    clean_mobile = str(mobile).strip()
+
+    with SessionLocal.begin() as session:
+        existing = session.scalar(select(SystemAuthConfig).where(SystemAuthConfig.email == clean_email))
+        if existing:
+            existing.app_password = clean_pass
+            if clean_mobile:
+                existing.mobile = clean_mobile
+            existing.is_active = True
+            existing.cooldown_until = None
+            existing.updated_at = datetime.now(timezone.utc)
+            existing.updated_by = str(updated_by).strip()
+            session.flush()
+            return {
+                "id": existing.id,
+                "email": existing.email,
+                "mobile": existing.mobile,
+                "is_active": existing.is_active,
+                "updated_at": existing.updated_at.isoformat(),
+                "updated_by": existing.updated_by
+            }
+        else:
+            new_row = SystemAuthConfig(
+                email=clean_email,
+                app_password=clean_pass,
+                mobile=clean_mobile,
+                is_active=True,
+                cooldown_until=None,
+                updated_at=datetime.now(timezone.utc),
+                updated_by=str(updated_by).strip()
+            )
+            session.add(new_row)
+            session.flush()
+            return {
+                "id": new_row.id,
+                "email": new_row.email,
+                "mobile": new_row.mobile,
+                "is_active": new_row.is_active,
+                "updated_at": new_row.updated_at.isoformat(),
+                "updated_by": new_row.updated_by
+            }
+
+
+def delete_auth_config(config_id: int) -> bool:
+    """Remove a Gmail account from the authentication pool."""
+    with SessionLocal.begin() as session:
+        row = session.get(SystemAuthConfig, config_id)
+        if not row:
+            return False
+        session.delete(row)
+        return True
+
+
+def toggle_auth_config(config_id: int, is_active: bool) -> bool:
+    """Enable or disable an account in the authentication pool."""
+    with SessionLocal.begin() as session:
+        row = session.get(SystemAuthConfig, config_id)
+        if not row:
+            return False
+        row.is_active = is_active
+        row.updated_at = datetime.now(timezone.utc)
+        return True
+
+
+def get_active_auth_config() -> dict:
+    """Compatibility wrapper: Retrieve the top available Gmail credentials."""
+    configs = get_available_auth_configs()
+    if configs:
+        primary = configs[0]
+        return {
+            "email": primary["email"],
+            "app_password": primary["app_password"],
+            "mobile": primary.get("mobile", ""),
+            "is_custom": primary.get("is_custom", True),
+            "updated_at": None,
+            "updated_by": ""
+        }
+    from backend.config import EMAIL, APP_PASSWORD, MOBILE
     return {
         "email": EMAIL,
         "app_password": APP_PASSWORD,
@@ -738,28 +955,8 @@ def get_active_auth_config() -> dict:
 
 
 def set_active_auth_config(email: str, app_password: str, mobile: str = "", updated_by: str = "") -> dict:
-    """Persist and activate new Gmail OTP credentials for automatic session authentication."""
-    with SessionLocal.begin() as session:
-        # Deactivate previous configs
-        session.query(SystemAuthConfig).update({"is_active": False})
-        new_config = SystemAuthConfig(
-            email=str(email).strip(),
-            app_password=str(app_password).strip(),
-            mobile=str(mobile).strip() if mobile else "",
-            is_active=True,
-            updated_by=str(updated_by).strip(),
-            updated_at=datetime.now(timezone.utc)
-        )
-        session.add(new_config)
-        session.flush()
-        return {
-            "email": new_config.email,
-            "app_password": new_config.app_password,
-            "mobile": new_config.mobile,
-            "is_custom": True,
-            "updated_at": new_config.updated_at.isoformat() if new_config.updated_at else None,
-            "updated_by": new_config.updated_by
-        }
+    """Compatibility wrapper: Add or update account and make it active."""
+    return add_or_update_auth_config(email=email, app_password=app_password, mobile=mobile, updated_by=updated_by)
 
 
 def get_system_stats_admin() -> dict:
@@ -769,13 +966,16 @@ def get_system_stats_admin() -> dict:
         active_users = session.scalar(select(func.count(User.id)).where(User.is_active == True)) or 0
         total_scraped = session.scalar(select(func.count(TrademarkRecord.id))) or 0
         total_queued = session.scalar(select(func.count(QueueItem.id))) or 0
-        auth_config = get_active_auth_config()
+        
+        all_cfgs = get_all_auth_configs()
+        active_cfgs = [c for c in all_cfgs if c.get("is_active")]
+        otp_email = f"{len(active_cfgs)} Accounts in Pool ({active_cfgs[0]['email'] if active_cfgs else 'None'})"
 
         return {
             "total_users": total_users,
             "active_users": active_users,
             "total_scraped": total_scraped,
             "total_queued": total_queued,
-            "otp_email": auth_config.get("email", ""),
-            "auth_source": "Database Config" if auth_config.get("is_custom") else "Environment (.env)"
+            "otp_email": otp_email,
+            "auth_source": f"{len(active_cfgs)} Active Gmail Accounts (Pool)"
         }
