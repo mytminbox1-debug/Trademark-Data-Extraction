@@ -80,6 +80,19 @@ def check_stop_requested(username: str = ""):
         state = get_user_scraper_state(username)
         if state.get("stop_requested"):
             raise ScraperStoppedException("Scraping worker paused immediately by user request.")
+    try:
+        from backend.database import get_scraper_status_db
+        db_status = get_scraper_status_db(username)
+        if db_status.get("stop_requested"):
+            with lock:
+                state = get_user_scraper_state(username)
+                state["stop_requested"] = True
+                state["is_running"] = False
+            raise ScraperStoppedException("Scraping worker paused immediately by user request.")
+    except ScraperStoppedException:
+        raise
+    except Exception:
+        pass
 
 
 def log_message(msg: str, app_no: str = None, username: str = ""):
@@ -321,7 +334,7 @@ def start_worker_if_idle(username: str) -> bool:
         state["stop_requested"] = False
         state["current_step"] = "Initializing worker..."
         state["step_number"] = 1
-        update_scraper_status_db(username, is_running=True, current_step="Initializing worker...", step_number=1)
+        update_scraper_status_db(username, is_running=True, stop_requested=False, current_step="Initializing worker...", step_number=1)
         threading.Thread(target=run_scraping_worker, args=(gen, username), daemon=True).start()
         return True
 
@@ -456,9 +469,10 @@ def run_scraping_worker(generation=None, username: str = ""):
             if generation is None or generation == state.get("generation"):
                 state["is_running"] = False
                 state["current_app"] = ""
-                state["current_step"] = "System Idle"
+                step_txt = "Worker Paused" if state.get("stop_requested") else "System Idle"
+                state["current_step"] = step_txt
                 state["step_number"] = 0
-                update_scraper_status_db(username, is_running=False, current_app="", current_step="System Idle", step_number=0)
+                update_scraper_status_db(username, is_running=False, stop_requested=state.get("stop_requested", False), current_app="", current_step=step_txt, step_number=0)
 
         log_message("[INFO] 🔵 Scraping worker finished execution.", username=username)
 
@@ -487,19 +501,13 @@ def get_status():
     completed_count = max(completed_count, queue_completed_count)
     pending_count = max(0, total_count - queue_completed_count)
 
-    # Scraper is considered actively running ONLY if local thread is running OR DB status says running, AND stop was not requested
-    is_running = bool((state["is_running"] or db_status.get("is_running", False)) and not state.get("stop_requested", False))
-
-    # Auto-resume worker if there is pending work, scraper is idle, and stop was not explicitly requested
-    if pending_count > 0 and not is_running and not state.get("stop_requested", False):
-        quota = get_user_scrape_quota_info(username)
-        if quota.get("can_scrape", True):
-            if start_worker_if_idle(username):
-                is_running = True
+    stop_requested = bool(state.get("stop_requested", False) or db_status.get("stop_requested", False))
+    # Scraper is running only if local thread is running OR DB status says running, AND stop was not requested
+    is_running = bool((state["is_running"] or db_status.get("is_running", False)) and not stop_requested)
 
     current_app = (state["current_app"] or db_status.get("current_app") or "") if is_running else ""
-    current_step = (state.get("current_step", "System Idle")) if is_running else "System Idle"
-    if is_running and current_step == "System Idle" and db_status.get("current_step") and db_status.get("current_step") != "System Idle":
+    current_step = (state.get("current_step", "System Idle")) if is_running else ("Worker Paused" if stop_requested and pending_count > 0 else "System Idle")
+    if is_running and (current_step in ("System Idle", "Worker Paused") or not current_step) and db_status.get("current_step") and db_status.get("current_step") not in ("System Idle", "Worker Paused"):
         current_step = db_status.get("current_step")
     step_number = (state.get("step_number") or db_status.get("step_number") or 1) if is_running else 0
 
@@ -512,7 +520,7 @@ def get_status():
         "completed": completed_count,
         "pending": pending_count,
         "pdf_count": pdf_count,
-        "stop_requested": bool(state.get("stop_requested", False)),
+        "stop_requested": stop_requested,
         "logs": user_log_list[-50:]
     })
 
@@ -675,10 +683,10 @@ def stop_scraping():
         state["stop_requested"] = True
         state["is_running"] = False
         state["current_app"] = ""
-        state["current_step"] = "System Idle"
+        state["current_step"] = "Worker Paused"
         state["step_number"] = 0
         state["generation"] = state.get("generation", 0) + 1
-    update_scraper_status_db(username, is_running=False, current_app="", current_step="System Idle", step_number=0)
+    update_scraper_status_db(username, is_running=False, stop_requested=True, current_app="", current_step="Worker Paused", step_number=0)
     log_message("[WARNING] 🟡 Pause signal received.", username=username)
     return jsonify({"success": True, "message": "Scraper worker paused successfully."})
 

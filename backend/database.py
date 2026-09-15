@@ -79,6 +79,7 @@ class ScraperStatus(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     username: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     is_running: Mapped[bool] = mapped_column(default=False)
+    stop_requested: Mapped[bool] = mapped_column(default=False)
     current_app: Mapped[str] = mapped_column(String(64), default="")
     current_step: Mapped[str] = mapped_column(String(256), default="System Idle")
     step_number: Mapped[int] = mapped_column(Integer, default=0)
@@ -140,6 +141,13 @@ def _auto_migrate() -> None:
     # Create system_auth_config table if it doesn't exist
     if "system_auth_config" not in insp.get_table_names():
         SystemAuthConfig.__table__.create(engine)
+
+    # Add stop_requested column to scraper_status if missing
+    if "scraper_status" in insp.get_table_names():
+        cols = [c["name"] for c in insp.get_columns("scraper_status")]
+        if "stop_requested" not in cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE scraper_status ADD COLUMN stop_requested BOOLEAN DEFAULT FALSE"))
 
     # Add requested_by column to scrape_queue if missing
     if "scrape_queue" in insp.get_table_names():
@@ -466,8 +474,8 @@ def clear_activity_logs(username: str) -> None:
         pass
 
 
-def update_scraper_status_db(username: str, is_running: bool, current_app: str = "", current_step: str = "", step_number: int = 0) -> None:
-    """Persist the scraper running state to database for cross-process synchronization."""
+def update_scraper_status_db(username: str, is_running: bool, current_app: str = "", current_step: str = "", step_number: int = 0, stop_requested: bool = None) -> None:
+    """Persist the scraper running state and pause signal to database for cross-process synchronization."""
     if not username:
         return
     try:
@@ -475,17 +483,22 @@ def update_scraper_status_db(username: str, is_running: bool, current_app: str =
             row = session.query(ScraperStatus).filter(ScraperStatus.username == username).first()
             if row:
                 row.is_running = is_running
+                if stop_requested is not None:
+                    row.stop_requested = stop_requested
                 if current_app:
                     row.current_app = str(current_app)
+                elif not is_running:
+                    row.current_app = ""
                 if current_step:
                     row.current_step = str(current_step)
-                if step_number > 0:
+                if step_number >= 0:
                     row.step_number = step_number
                 row.updated_at = datetime.now(timezone.utc)
             else:
                 session.add(ScraperStatus(
                     username=username,
                     is_running=is_running,
+                    stop_requested=bool(stop_requested) if stop_requested is not None else False,
                     current_app=str(current_app),
                     current_step=str(current_step) or "System Idle",
                     step_number=step_number,
@@ -498,13 +511,14 @@ def update_scraper_status_db(username: str, is_running: bool, current_app: str =
 def get_scraper_status_db(username: str) -> dict:
     """Retrieve the shared scraper status from database."""
     if not username:
-        return {"is_running": False, "current_app": "", "current_step": "System Idle", "step_number": 0}
+        return {"is_running": False, "stop_requested": False, "current_app": "", "current_step": "System Idle", "step_number": 0}
     try:
         with SessionLocal() as session:
             row = session.query(ScraperStatus).filter(ScraperStatus.username == username).first()
             if row:
                 return {
                     "is_running": bool(row.is_running),
+                    "stop_requested": bool(row.stop_requested),
                     "current_app": str(row.current_app or ""),
                     "current_step": str(row.current_step or "System Idle"),
                     "step_number": int(row.step_number or 0),
@@ -512,7 +526,7 @@ def get_scraper_status_db(username: str) -> dict:
                 }
     except Exception:
         pass
-    return {"is_running": False, "current_app": "", "current_step": "System Idle", "step_number": 0}
+    return {"is_running": False, "stop_requested": False, "current_app": "", "current_step": "System Idle", "step_number": 0}
 
 
 def _migrate_file_data_once() -> None:
