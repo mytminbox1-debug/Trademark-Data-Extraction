@@ -504,34 +504,79 @@ function Dashboard({ user, onLogout, onOpenAdmin }) {
                 </span>
               </div>
               <span className="banner-step-badge">
+                <span className="badge-step-dot" />
                 {status.current_step && status.current_step !== 'System Idle'
                   ? status.current_step
-                  : (status.is_running ? 'Processing...' : 'Queue Processing...')}
+                  : (status.is_running ? 'Processing Pipeline...' : 'Queue Processing...')}
               </span>
             </div>
-            <div className="banner-progress-track">
-              <div className="banner-progress-bar" />
+
+            <div className="banner-progress-section">
+              <div className="banner-progress-header">
+                <span className="banner-progress-sublabel">
+                  <span className="pulse-activity-ring" />
+                  Live Pipeline Execution: <strong>Step {status.step_number || 1} of 5</strong>
+                </span>
+                <span className="banner-progress-percent">
+                  {Math.min(100, Math.max(15, (status.step_number || 1) * 20))}%
+                </span>
+              </div>
+              <div className="banner-progress-track">
+                <div
+                  className="banner-progress-fill"
+                  style={{ width: `${Math.min(100, Math.max(15, (status.step_number || 1) * 20))}%` }}
+                >
+                  <div className="banner-progress-glow-beam" />
+                  <div className="banner-progress-head-dot" />
+                </div>
+              </div>
             </div>
+
             <div className="banner-stepper">
-              <div className={`step-node ${status.step_number > 1 ? 'completed' : status.step_number === 1 ? 'active' : ''}`}>
-                <span className="step-icon">🔐</span>
-                <span className="step-label">1. Session</span>
+              <div className={`step-node ${status.step_number > 1 ? 'completed' : (status.step_number === 1 || !status.step_number) ? 'active' : ''}`}>
+                <div className="step-badge-indicator">
+                  {status.step_number > 1 ? '✓' : '1'}
+                </div>
+                <div className="step-content">
+                  <span className="step-title">Session</span>
+                  <span className="step-subtitle">Handshake</span>
+                </div>
               </div>
               <div className={`step-node ${status.step_number > 2 ? 'completed' : status.step_number === 2 ? 'active' : ''}`}>
-                <span className="step-icon">🧩</span>
-                <span className="step-label">2. CAPTCHA</span>
+                <div className="step-badge-indicator">
+                  {status.step_number > 2 ? '✓' : '2'}
+                </div>
+                <div className="step-content">
+                  <span className="step-title">CAPTCHA</span>
+                  <span className="step-subtitle">Math Solver</span>
+                </div>
               </div>
               <div className={`step-node ${status.step_number > 3 ? 'completed' : status.step_number === 3 ? 'active' : ''}`}>
-                <span className="step-icon">🔍</span>
-                <span className="step-label">3. Search</span>
+                <div className="step-badge-indicator">
+                  {status.step_number > 3 ? '✓' : '3'}
+                </div>
+                <div className="step-content">
+                  <span className="step-title">Search</span>
+                  <span className="step-subtitle">IP Registry</span>
+                </div>
               </div>
               <div className={`step-node ${status.step_number > 4 ? 'completed' : status.step_number === 4 ? 'active' : ''}`}>
-                <span className="step-icon">📋</span>
-                <span className="step-label">4. Details</span>
+                <div className="step-badge-indicator">
+                  {status.step_number > 4 ? '✓' : '4'}
+                </div>
+                <div className="step-content">
+                  <span className="step-title">Details</span>
+                  <span className="step-subtitle">Data Parse</span>
+                </div>
               </div>
               <div className={`step-node ${status.step_number >= 5 ? 'completed' : status.step_number === 5 ? 'active' : ''}`}>
-                <span className="step-icon">📄</span>
-                <span className="step-label">5. PDFs</span>
+                <div className="step-badge-indicator">
+                  {status.step_number > 5 ? '✓' : '5'}
+                </div>
+                <div className="step-content">
+                  <span className="step-title">Documents</span>
+                  <span className="step-subtitle">PDF Engine</span>
+                </div>
               </div>
             </div>
           </div>
