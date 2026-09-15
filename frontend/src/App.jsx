@@ -165,15 +165,39 @@ function Dashboard({ user, onLogout, onOpenAdmin }) {
     const timeout = setTimeout(() => controller.abort(), 5000)
     try {
       const response = await fetch('/api/status', { cache: 'no-store', signal: controller.signal })
-      if (response.ok) { const data = await response.json(); setStatus({ ...data, logs: data.logs?.length ? data.logs : ['[INFO] Dashboard System Ready...'] }) }
+      if (response.ok) {
+        const data = await response.json()
+        setStatus((prev) => {
+          const isRunning = typeof data.is_running === 'boolean' ? data.is_running : prev.is_running
+          const currentApp = data.current_app || (isRunning ? prev.current_app : '')
+          const currentStep = (data.current_step && data.current_step !== 'System Idle')
+            ? data.current_step
+            : (isRunning ? (prev.current_step || 'Processing queue...') : 'System Idle')
+          const stepNumber = data.step_number || (isRunning ? (prev.step_number || 1) : 0)
+
+          return {
+            ...prev,
+            ...data,
+            is_running: isRunning,
+            current_app: currentApp,
+            current_step: currentStep,
+            step_number: stepNumber,
+            logs: data.logs?.length ? data.logs : (prev.logs?.length ? prev.logs : ['[INFO] Dashboard System Ready...'])
+          }
+        })
+      }
+    } catch {
+      // Preserve current status on temporary network aborts/errors to prevent UI flicker
     } finally {
       clearTimeout(timeout)
     }
   }
 
   async function refreshResults() {
-    const response = await fetch('/api/results', { cache: 'no-store' })
-    if (response.ok) setResults((await response.json()).results || [])
+    try {
+      const response = await fetch('/api/results', { cache: 'no-store' })
+      if (response.ok) setResults((await response.json()).results || [])
+    } catch {}
   }
 
   async function refreshQuota() {
@@ -215,6 +239,7 @@ function Dashboard({ user, onLogout, onOpenAdmin }) {
 
   async function submitNumbers() {
     if (!numbers.trim()) return startScraping()
+    setStatus((prev) => ({ ...prev, is_running: true, stop_requested: false, current_step: 'Initializing queue...', step_number: 1 }))
     const res = await fetch('/api/scrape/single', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ numbers }) })
     const data = await res.json()
     if (!res.ok) {
@@ -229,6 +254,7 @@ function Dashboard({ user, onLogout, onOpenAdmin }) {
   async function uploadFile(event) {
     const file = event.target.files[0]
     if (!file) return
+    setStatus((prev) => ({ ...prev, is_running: true, stop_requested: false, current_step: 'Uploading file & queueing...', step_number: 1 }))
     const formData = new FormData()
     formData.append('file', file)
     const res = await fetch('/api/scrape/upload', { method: 'POST', body: formData })
@@ -243,6 +269,7 @@ function Dashboard({ user, onLogout, onOpenAdmin }) {
   }
 
   async function startScraping() {
+    setStatus((prev) => ({ ...prev, is_running: true, stop_requested: false, current_step: 'Starting worker...', step_number: 1 }))
     const res = await fetch('/api/scrape/start', { method: 'POST' })
     const data = await res.json()
     if (!res.ok && data.message) {
@@ -250,8 +277,9 @@ function Dashboard({ user, onLogout, onOpenAdmin }) {
     }
     await refreshStatus()
   }
+
   async function stopScraping() {
-    setStatus((prev) => ({ ...prev, is_running: false, current_app: '', current_step: 'System Idle', step_number: 0 }))
+    setStatus((prev) => ({ ...prev, is_running: false, stop_requested: true, current_app: '', current_step: 'Worker Paused', step_number: 0 }))
     await fetch('/api/scrape/stop', { method: 'POST' })
     await refreshStatus()
   }
@@ -362,21 +390,34 @@ function Dashboard({ user, onLogout, onOpenAdmin }) {
   const allFilteredSelected = filtered.length > 0 && filtered.every((i) => selectedApps.has(String(i['Application Number'] || '')))
 
   const isQuotaReached = !quotaInfo.is_unlimited && quotaInfo.limit > 0 && quotaInfo.used >= quotaInfo.limit
-  const isScraperActive = Boolean(status.is_running || (status.pending > 0 && !status.stop_requested && !isQuotaReached))
+  const hasPendingItems = Boolean((status.pending > 0 || displayPending > 0) && displayTotal > 0)
+  const isAllCompleted = Boolean(displayTotal > 0 && displayPending === 0 && !status.is_running)
+  const isUserPaused = Boolean(status.stop_requested && !status.is_running)
+
+  // Visible continuously while running or while pending records exist in queue
+  // Hides ONLY when all records are completed (displayPending === 0) OR user pauses it OR queue is empty
+  const isBannerVisible = Boolean(
+    (status.is_running || hasPendingItems) &&
+    !isUserPaused &&
+    !isAllCompleted &&
+    (!isQuotaReached || status.is_running)
+  )
 
   return <div className="app-shell">
     <header className="topbar">
       <div className="brand-mark">▥</div>
       <div className="brand-copy"><h1>IP India Trademark Intelligence</h1><p>Trademark data and document extraction</p></div>
-      <div className={`run-status ${isScraperActive ? 'running' : ''}`}>
+      <div className={`run-status ${isBannerVisible ? 'running' : ''}`}>
         <span className="status-indicator-dot" />
         <span>
           {status.is_running
             ? `Scraping #${status.current_app || 'Active'}`
-            : (status.pending > 0 && !status.stop_requested && !isQuotaReached)
-            ? `Processing Queue (${status.pending} pending)...`
-            : (status.stop_requested && status.pending > 0)
-            ? `Worker Paused (${status.pending} pending)`
+            : (hasPendingItems && !status.stop_requested && !isQuotaReached)
+            ? `Processing Queue (${displayPending} pending)...`
+            : (status.stop_requested && hasPendingItems)
+            ? `Worker Paused (${displayPending} pending)`
+            : isAllCompleted
+            ? 'All Records Completed'
             : isQuotaReached
             ? 'Quota Limit Reached'
             : 'System Idle'}
@@ -426,17 +467,17 @@ function Dashboard({ user, onLogout, onOpenAdmin }) {
             <button className={mode === 'single' ? 'active' : ''} onClick={() => setMode('single')}>▦ Manual Input</button>
             <button className={mode === 'upload' ? 'active' : ''} onClick={() => setMode('upload')}>▤ Excel Upload</button>
           </div>
-          <button className="pause" disabled={!isScraperActive} onClick={stopScraping}>Ⅱ Pause Worker</button>
+          <button className="pause" disabled={!isBannerVisible} onClick={stopScraping}>Ⅱ Pause Worker</button>
           {mode === 'single' ? (
             <div className="input-stack">
               <input value={numbers} onChange={(event) => setNumbers(event.target.value)} placeholder="Application Numbers" />
-              <button className="success" disabled={isScraperActive} onClick={submitNumbers}>▶ Start Scraper</button>
+              <button className="success" disabled={isBannerVisible} onClick={submitNumbers}>▶ Start Scraper</button>
             </div>
           ) : (
             <div className="upload-stack">
               <button className="dropzone" onClick={() => fileInput.current?.click()}>☁ <span>Upload Excel (.xlsx)<small>Use the "trademark Numbers" column</small></span></button>
               <input ref={fileInput} type="file" accept=".xlsx" hidden onChange={uploadFile} />
-              <button className="success" disabled={isScraperActive} onClick={startScraping}>▶ Start Scraper</button>
+              <button className="success" disabled={isBannerVisible} onClick={startScraping}>▶ Start Scraper</button>
             </div>
           )}
         </section>
@@ -455,8 +496,8 @@ function Dashboard({ user, onLogout, onOpenAdmin }) {
       </aside>
 
       <main className="panel results-panel">
-        {/* Continuous Live Extraction Progress Banner: Remains visible while scraper is running or data is pending */}
-        {isScraperActive ? (
+        {/* Continuous Live Extraction Progress Banner: Remains visible while scraper is running or queue has pending items */}
+        {isBannerVisible ? (
           <div className="active-scraper-banner">
             <div className="banner-header">
               <div className="banner-title">
@@ -464,10 +505,14 @@ function Dashboard({ user, onLogout, onOpenAdmin }) {
                 <span>
                   {status.current_app
                     ? <>Active Extraction in Progress: <strong>#{status.current_app}</strong></>
-                    : <>Active Extraction in Progress: <strong>{status.pending > 0 ? `${status.pending} pending in queue` : 'Active Task'}</strong></>}
+                    : <>Active Extraction in Progress: <strong>{displayPending > 0 ? `${displayPending} pending in queue` : 'Active Task'}</strong></>}
                 </span>
               </div>
-              <span className="banner-step-badge">{status.current_step || (status.is_running ? 'Processing...' : 'Queue Processing...')}</span>
+              <span className="banner-step-badge">
+                {status.current_step && status.current_step !== 'System Idle'
+                  ? status.current_step
+                  : (status.is_running ? 'Processing...' : 'Queue Processing...')}
+              </span>
             </div>
             <div className="banner-progress-track">
               <div className="banner-progress-bar" />
