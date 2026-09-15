@@ -115,11 +115,13 @@ def login(session: requests.Session, username: str = "", retry_count: int = 0, m
     """
     Performs pure REST API authentication with IP India OTP portal using Multi-Account Pool rotation.
     If one Gmail account hits cooldown (90s) or fails, it immediately rotates to the next available account.
+    Includes deep timeout resilience (30s+ read timeouts) and session probe recovery.
     """
     headers = {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
     }
-    req_timeout = (5, 12)
+    # Generous connection and read timeouts for slow IP India servers
+    req_timeout = (10, 35)
 
     try:
         accounts = get_available_auth_configs()
@@ -155,140 +157,185 @@ def login(session: requests.Session, username: str = "", retry_count: int = 0, m
             curr_pass = account["app_password"]
             curr_mobile = account.get("mobile", "")
 
-            log_message(f"[INFO] 🔵 [Step 1/5] Initializing HTTP Session for account [{idx + 1}/{len(ready_accounts)}: {curr_email}]...", username=username)
-            session.cookies.clear()
-            session.get(BASE_URL, headers=headers, timeout=req_timeout)
+            try:
+                log_message(f"[INFO] 🔵 [Step 1/5] Initializing HTTP Session for account [{idx + 1}/{len(ready_accounts)}: {curr_email}]...", username=username)
+                session.cookies.clear()
+                session.get(BASE_URL, headers=headers, timeout=req_timeout)
 
-            log_message(f"[INFO] 🔵 [Step 2/5] Fetching Arithmetic CAPTCHA...", username=username)
-            r_cap = session.get(f"{BASE_URL}/Otp/GetCaptcha", headers=headers, timeout=req_timeout)
-            captcha_q = r_cap.json()["question"]
-            captcha_ans = solve_math_captcha(captcha_q)
-            log_message(f"[INFO] 🔵 CAPTCHA: '{captcha_q}' -> Answer: {captcha_ans}", username=username)
+                log_message(f"[INFO] 🔵 [Step 2/5] Fetching Arithmetic CAPTCHA...", username=username)
+                r_cap = session.get(f"{BASE_URL}/Otp/GetCaptcha", headers=headers, timeout=req_timeout)
+                captcha_q = r_cap.json()["question"]
+                captcha_ans = solve_math_captcha(captcha_q)
+                log_message(f"[INFO] 🔵 CAPTCHA: '{captcha_q}' -> Answer: {captcha_ans}", username=username)
 
-            has_mobile = bool(curr_mobile and len(curr_mobile) == 10)
-            has_email = bool(curr_email and "@" in curr_email)
-            identifier_email = curr_email if has_email else None
-            identifier_mobile = curr_mobile if (has_mobile and not has_email) else None
-            target_desc = f"Email ({identifier_email})" if identifier_email else f"Mobile ({identifier_mobile})"
+                has_mobile = bool(curr_mobile and len(curr_mobile) == 10)
+                has_email = bool(curr_email and "@" in curr_email)
+                identifier_email = curr_email if has_email else None
+                identifier_mobile = curr_mobile if (has_mobile and not has_email) else None
+                target_desc = f"Email ({identifier_email})" if identifier_email else f"Mobile ({identifier_mobile})"
 
-            log_message(f"[INFO] 🔵 [Step 3/5] Requesting OTP from IP India for {target_desc}...", username=username)
-            send_otp_time = time.time()
-            payload_send = {
-                "Email": identifier_email,
-                "Mobile": identifier_mobile,
-                "CaptchaAnswer": int(captcha_ans)
-            }
+                log_message(f"[INFO] 🔵 [Step 3/5] Requesting OTP from IP India for {target_desc}...", username=username)
+                send_otp_time = time.time()
+                payload_send = {
+                    "Email": identifier_email,
+                    "Mobile": identifier_mobile,
+                    "CaptchaAnswer": int(captcha_ans)
+                }
 
-            r_send = session.post(
-                f"{BASE_URL}/Otp/SendOtp",
-                json=payload_send,
-                headers={'Content-Type': 'application/json', 'User-Agent': headers['User-Agent']},
-                timeout=req_timeout
-            )
-            res_send = r_send.json()
+                send_timed_out = False
+                res_send = {}
+                try:
+                    r_send = session.post(
+                        f"{BASE_URL}/Otp/SendOtp",
+                        json=payload_send,
+                        headers={'Content-Type': 'application/json', 'User-Agent': headers['User-Agent']},
+                        timeout=req_timeout
+                    )
+                    res_send = r_send.json()
+                except requests.exceptions.Timeout:
+                    log_message(f"[WARNING] 🟡 Send OTP request timed out on IP India server ({curr_email}). Checking Gmail inbox anyway...", username=username)
+                    send_timed_out = True
+                except Exception as ex_send:
+                    log_message(f"[WARNING] 🟡 Error during Send OTP for '{curr_email}': {ex_send}", username=username)
 
-            if not res_send.get("success"):
-                err_msg = res_send.get("message", "")
-                log_message(f"[WARNING] 🟡 Send OTP Response for '{curr_email}': {err_msg}", username=username)
+                if not send_timed_out and not res_send.get("success"):
+                    err_msg = res_send.get("message", "")
+                    log_message(f"[WARNING] 🟡 Send OTP Response for '{curr_email}': {err_msg}", username=username)
 
-                # Detect cooldown period
-                sleep_sec = 0
-                if res_send.get("waitTime") is not None and int(res_send["waitTime"]) > 0:
-                    sleep_sec = max(int(res_send["waitTime"]), 3)
-                else:
-                    m = re.search(r"(\d+)\s*sec", err_msg, re.IGNORECASE)
-                    if m:
-                        sleep_sec = int(m.group(1)) + 3
-                    elif "already logged in" in err_msg.lower() or "previous logout" in err_msg.lower():
-                        sleep_sec = 92
+                    # Detect cooldown period
+                    sleep_sec = 0
+                    if res_send.get("waitTime") is not None and int(res_send["waitTime"]) > 0:
+                        sleep_sec = max(int(res_send["waitTime"]), 3)
+                    else:
+                        m = re.search(r"(\d+)\s*sec", err_msg, re.IGNORECASE)
+                        if m:
+                            sleep_sec = int(m.group(1)) + 3
+                        elif "already logged in" in err_msg.lower() or "previous logout" in err_msg.lower():
+                            sleep_sec = 92
+                        else:
+                            sleep_sec = 45
 
-                if sleep_sec > 0:
-                    mark_auth_config_cooldown(curr_email, sleep_sec)
-                    log_message(f"[INFO] ⏳ Account '{curr_email}' marked in cooldown for {sleep_sec}s.", username=username)
+                    if sleep_sec > 0:
+                        mark_auth_config_cooldown(curr_email, sleep_sec)
+                        log_message(f"[INFO] ⏳ Account '{curr_email}' marked in cooldown for {sleep_sec}s.", username=username)
 
-                # Check if there are other accounts in pool
-                remaining_in_pool = [a for a in ready_accounts[idx + 1:]]
-                if remaining_in_pool:
-                    log_message(f"[INFO] 🔄 Instantly switching to next active Gmail account in pool ({remaining_in_pool[0]['email']}) with 0s wait!", username=username)
+                    # Try next account in pool
                     continue
-                else:
-                    # All currently ready accounts tried, recurse to handle remaining/cooling accounts
-                    return login(session, username=username, retry_count=retry_count + 1, max_retries=max_retries)
 
-            log_message(f"[SUCCESS] 🟢 OTP sent successfully to {target_desc}.", username=username)
+                if not send_timed_out:
+                    log_message(f"[SUCCESS] 🟢 OTP sent successfully to {target_desc}.", username=username)
 
-            log_message(f"[INFO] 🔵 [Step 4/5] Retrieving OTP from Gmail ({curr_email})...", username=username)
-            otp = get_otp_from_gmail(email=curr_email, app_password=curr_pass, timeout=25, min_time=send_otp_time, username=username) if identifier_email else ""
+                log_message(f"[INFO] 🔵 [Step 4/5] Retrieving OTP from Gmail ({curr_email})...", username=username)
+                otp = get_otp_from_gmail(email=curr_email, app_password=curr_pass, timeout=35, min_time=send_otp_time, username=username) if identifier_email else ""
 
-            # Mobile fallback if email OTP timed out
-            if not otp and identifier_email and has_mobile:
-                mobile_num = curr_mobile
-                log_message(f"[INFO] 🔵 Email OTP timeout. Triggering Mobile SMS Fallback to ({mobile_num})...", username=username)
-                r_cap_fb = session.get(f"{BASE_URL}/Otp/GetCaptcha", headers=headers, timeout=req_timeout)
-                ans_fb = solve_math_captcha(r_cap_fb.json()["question"])
-                r_send_fb = session.post(
-                    f"{BASE_URL}/Otp/SendOtp",
-                    json={"Email": None, "Mobile": mobile_num, "CaptchaAnswer": int(ans_fb)},
-                    headers={'Content-Type': 'application/json', 'User-Agent': headers['User-Agent']},
-                    timeout=req_timeout
-                )
-                if r_send_fb.json().get("success"):
-                    identifier_email = None
-                    identifier_mobile = mobile_num
-                    target_desc = f"Mobile SMS ({mobile_num})"
+                # Mobile fallback if email OTP timed out
+                if not otp and identifier_email and has_mobile:
+                    mobile_num = curr_mobile
+                    log_message(f"[INFO] 🔵 Email OTP timeout. Triggering Mobile SMS Fallback to ({mobile_num})...", username=username)
+                    try:
+                        r_cap_fb = session.get(f"{BASE_URL}/Otp/GetCaptcha", headers=headers, timeout=req_timeout)
+                        ans_fb = solve_math_captcha(r_cap_fb.json()["question"])
+                        r_send_fb = session.post(
+                            f"{BASE_URL}/Otp/SendOtp",
+                            json={"Email": None, "Mobile": mobile_num, "CaptchaAnswer": int(ans_fb)},
+                            headers={'Content-Type': 'application/json', 'User-Agent': headers['User-Agent']},
+                            timeout=req_timeout
+                        )
+                        if r_send_fb.json().get("success"):
+                            identifier_email = None
+                            identifier_mobile = mobile_num
+                            target_desc = f"Mobile SMS ({mobile_num})"
+                    except Exception:
+                        pass
 
-            if not otp:
-                log_message(f"[ERROR] 🔴 OTP not received for account '{curr_email}'.", username=username)
-                mark_auth_config_cooldown(curr_email, 60)
-                remaining_in_pool = [a for a in ready_accounts[idx + 1:]]
-                if remaining_in_pool:
-                    log_message(f"[INFO] 🔄 Switching to next Gmail account in pool...", username=username)
+                if not otp:
+                    log_message(f"[ERROR] 🔴 OTP not received for account '{curr_email}'.", username=username)
+                    mark_auth_config_cooldown(curr_email, 60)
+                    remaining_in_pool = [a for a in ready_accounts[idx + 1:]]
+                    if remaining_in_pool:
+                        log_message(f"[INFO] 🔄 Switching to next Gmail account in pool...", username=username)
                     continue
-                else:
-                    return login(session, username=username, retry_count=retry_count + 1, max_retries=max_retries)
 
-            log_message(f"[INFO] 🔵 [Step 5/5] Verifying OTP Code: '{otp}'...", username=username)
-            payload_verify = {
-                "Email": identifier_email,
-                "Mobile": identifier_mobile,
-                "OtpCode": otp
-            }
-            r_verify = session.post(
-                f"{BASE_URL}/Otp/VerifyOtp",
-                json=payload_verify,
-                headers={'Content-Type': 'application/json', 'User-Agent': headers['User-Agent']},
-                timeout=req_timeout
-            )
-            res_verify = r_verify.json()
+                log_message(f"[INFO] 🔵 [Step 5/5] Verifying OTP Code: '{otp}'...", username=username)
+                payload_verify = {
+                    "Email": identifier_email,
+                    "Mobile": identifier_mobile,
+                    "OtpCode": otp
+                }
 
-            if not res_verify.get("success"):
-                log_message(f"[ERROR] 🔴 OTP Verification Failed for '{curr_email}': {res_verify.get('message')}", username=username)
-                mark_auth_config_cooldown(curr_email, 30)
+                verified = False
+                tab_token = ""
+
+                try:
+                    r_verify = session.post(
+                        f"{BASE_URL}/Otp/VerifyOtp",
+                        json=payload_verify,
+                        headers={'Content-Type': 'application/json', 'User-Agent': headers['User-Agent']},
+                        timeout=req_timeout
+                    )
+                    res_verify = r_verify.json()
+                    if res_verify.get("success"):
+                        verified = True
+                        tab_token = res_verify.get("tabToken", "")
+                    else:
+                        log_message(f"[ERROR] 🔴 OTP Verification Failed for '{curr_email}': {res_verify.get('message')}", username=username)
+                        mark_auth_config_cooldown(curr_email, 45)
+                        continue
+                except requests.exceptions.Timeout:
+                    log_message(f"[WARNING] 🟡 VerifyOtp HTTP response timed out. Probing session to check if authenticated...", username=username)
+                    try:
+                        r_probe = session.get(f"{BASE_URL}/TradeMarkApplication/ViewRegistered", headers=headers, timeout=(10, 20))
+                        if r_probe.status_code == 200 and ("AntiforgeryToken" in r_probe.text or "TradeMarkApplication" in r_probe.url):
+                            log_message(f"[SUCCESS] 🟢 Session probe confirmed: Authenticated despite response timeout!", username=username)
+                            verified = True
+                            tab_token = session.cookies.get("TabToken", "")
+                        else:
+                            log_message(f"[WARNING] 🟡 Session probe did not confirm authentication.", username=username)
+                            mark_auth_config_cooldown(curr_email, 60)
+                            continue
+                    except Exception as probe_err:
+                        log_message(f"[WARNING] 🟡 Session probe error: {probe_err}", username=username)
+                        mark_auth_config_cooldown(curr_email, 60)
+                        continue
+                except Exception as verify_err:
+                    log_message(f"[WARNING] 🟡 Verify OTP error for '{curr_email}': {verify_err}", username=username)
+                    mark_auth_config_cooldown(curr_email, 45)
+                    continue
+
+                if verified:
+                    log_message(f"[SUCCESS] 🟢 Verification Successful! Authenticated with account '{curr_email}'.", username=username)
+                    mark_auth_config_used(curr_email)
+
+                    try:
+                        session.get(f"{BASE_URL}/TradeMarkApplication/ViewRegistered", headers=headers, timeout=req_timeout)
+                    except Exception:
+                        pass
+
+                    cookies_dict = session.cookies.get_dict()
+                    if tab_token:
+                        cookies_dict["TabToken"] = tab_token
+
+                    cookies_data = {
+                        "cookies": cookies_dict,
+                        "created_at": time.time(),
+                        "account_email": curr_email
+                    }
+
+                    with open(COOKIES_FILE, "w", encoding='utf-8') as fp:
+                        json.dump(cookies_data, fp, ensure_ascii=False, indent=4)
+
+                    log_message("[SUCCESS] 🟢 Fresh session cookies extracted and saved!", username=username)
+                    return cookies_dict
+
+            except Exception as acc_ex:
+                if "paused" in str(acc_ex) or "ScraperStoppedException" in type(acc_ex).__name__:
+                    raise acc_ex
+                log_message(f"[WARNING] 🟡 Account '{curr_email}' encountered issue: {acc_ex}. Rotating to next...", username=username)
+                mark_auth_config_cooldown(curr_email, 45)
                 continue
 
-            tab_token = res_verify.get("tabToken", "")
-            log_message(f"[SUCCESS] 🟢 Verification Successful! Authenticated with account '{curr_email}'.", username=username)
-            mark_auth_config_used(curr_email)
-
-            session.get(f"{BASE_URL}/TradeMarkApplication/ViewRegistered", headers=headers, timeout=req_timeout)
-
-            cookies_dict = session.cookies.get_dict()
-            if tab_token:
-                cookies_dict["TabToken"] = tab_token
-
-            cookies_data = {
-                "cookies": cookies_dict,
-                "created_at": time.time(),
-                "account_email": curr_email
-            }
-
-            with open(COOKIES_FILE, "w", encoding='utf-8') as fp:
-                json.dump(cookies_data, fp, ensure_ascii=False, indent=4)
-
-            log_message("[SUCCESS] 🟢 Fresh session cookies extracted and saved!", username=username)
-            return cookies_dict
-
-        return {}
+        # If all ready accounts failed in this pass, retry with cooldown handling
+        return login(session, username=username, retry_count=retry_count + 1, max_retries=max_retries)
 
     except Exception as e:
         if "paused" in str(e) or "ScraperStoppedException" in type(e).__name__:

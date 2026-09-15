@@ -86,7 +86,7 @@ class TrademarkScraper:
             self._ensure_session()
             self._log("[INFO] 🔵 Step 1: Initializing HTTP Session & National Mode Token...")
             self._human_delay()
-            res_ereg = self.session.get(f"{BASE_URL}/TradeMarkApplication/eregister", headers=self.headers, timeout=(5, 12))
+            res_ereg = self.session.get(f"{BASE_URL}/TradeMarkApplication/eregister", headers=self.headers, timeout=(8, 25))
             token_match = re.search(r'name="AntiforgeryToken".*?value="(.*?)"', res_ereg.text)
             if token_match:
                 token_ereg = token_match.group(1)
@@ -97,7 +97,7 @@ class TrademarkScraper:
                     f"{BASE_URL}/TradeMarkApplication/ViewRegisterForm",
                     headers=headers_form,
                     data={"Location": "National", "AntiforgeryToken": token_ereg},
-                    timeout=(5, 12)
+                    timeout=(8, 25)
                 )
                 self._search_mode_initialized = True
                 return True
@@ -112,7 +112,7 @@ class TrademarkScraper:
         self._ensure_session()
         self._human_delay()
         try:
-            res = self.session.get(f"{BASE_URL}/TradeMarkApplication/ViewRegistered", headers=self.headers, timeout=(5, 12))
+            res = self.session.get(f"{BASE_URL}/TradeMarkApplication/ViewRegistered", headers=self.headers, timeout=(8, 25))
             token_match = re.search(r'name="AntiforgeryToken".*?value="(.*?)"', res.text)
             if token_match:
                 return token_match.group(1)
@@ -125,7 +125,7 @@ class TrademarkScraper:
             self._log("[INFO] 🔵 Refreshing search mode & session tokens...")
             self.select_search_mode(force=True)
             try:
-                res = self.session.get(f"{BASE_URL}/TradeMarkApplication/ViewRegistered", headers=self.headers, timeout=(5, 12))
+                res = self.session.get(f"{BASE_URL}/TradeMarkApplication/ViewRegistered", headers=self.headers, timeout=(8, 25))
                 token_match = re.search(r'name="AntiforgeryToken".*?value="(.*?)"', res.text)
                 if token_match:
                     return token_match.group(1)
@@ -137,7 +137,7 @@ class TrademarkScraper:
             self._log("[WARNING] 🟡 Server-side session expired. Re-authenticating...")
             self._ensure_session(force_refresh=True)
             self.select_search_mode(force=True)
-            res = self.session.get(f"{BASE_URL}/TradeMarkApplication/ViewRegistered", headers=self.headers, timeout=(5, 15))
+            res = self.session.get(f"{BASE_URL}/TradeMarkApplication/ViewRegistered", headers=self.headers, timeout=(10, 30))
             token_match = re.search(r'name="AntiforgeryToken".*?value="(.*?)"', res.text)
             if token_match:
                 return token_match.group(1)
@@ -149,7 +149,7 @@ class TrademarkScraper:
         self._ensure_session()
         self._log("[INFO] 🔵 Step 2: Fetching & Solving Arithmetic CAPTCHA...")
         self._human_delay()
-        res = self.session.get(f"{BASE_URL}/TradeMarkApplication/GetCaptcha", headers=self.headers, timeout=(5, 12))
+        res = self.session.get(f"{BASE_URL}/TradeMarkApplication/GetCaptcha", headers=self.headers, timeout=(8, 25))
         question = res.json().get("question", "")
         answer = solve_math_captcha(question)
         self._log(f"[SUCCESS] 🟢 CAPTCHA Solved: '{question}' -> Answer: {answer}")
@@ -161,7 +161,7 @@ class TrademarkScraper:
         self._check_stop()
         self._ensure_session()
         self._human_delay()
-        res = self.session.get(f"{BASE_URL}/Crypto/GetPublicKey", headers=self.headers, timeout=(5, 12))
+        res = self.session.get(f"{BASE_URL}/Crypto/GetPublicKey", headers=self.headers, timeout=(8, 25))
         key = res.text.strip()
         if key:
             self._cached_public_key = key
@@ -173,7 +173,7 @@ class TrademarkScraper:
         encrypted = rsa_encrypt(answer, public_key)
         payload = {"encryptedData": encrypted}
         self._human_delay()
-        res = self.session.post(f"{BASE_URL}/TradeMarkApplication/ValidateCaptchaAjax", headers=self.headers, json=payload, timeout=(5, 12))
+        res = self.session.post(f"{BASE_URL}/TradeMarkApplication/ValidateCaptchaAjax", headers=self.headers, json=payload, timeout=(8, 25))
         if not res.json().get("success"):
             raise ValueError("CAPTCHA validation failed.")
 
@@ -183,7 +183,7 @@ class TrademarkScraper:
         encrypted = rsa_encrypt(app_no, public_key)
         payload = {"encryptedData": encrypted}
         self._human_delay()
-        res = self.session.post(f"{BASE_URL}/TradeMarkApplication/StoreSessionDataEncrypted", headers=self.headers, json=payload, timeout=(5, 12))
+        res = self.session.post(f"{BASE_URL}/TradeMarkApplication/StoreSessionDataEncrypted", headers=self.headers, json=payload, timeout=(8, 25))
         if not res.json().get("success"):
             raise ValueError("Store application session failed.")
 
@@ -191,7 +191,7 @@ class TrademarkScraper:
         self._check_stop()
         self._ensure_session()
         self._human_delay()
-        self.session.post(f"{BASE_URL}/Home/TrackClick", headers=self.headers, json={}, timeout=(5, 12))
+        self.session.post(f"{BASE_URL}/Home/TrackClick", headers=self.headers, json={}, timeout=(8, 20))
 
     def submit_form(self, token: str, captcha_answer: str, app_no: str) -> str:
         self._check_stop()
@@ -206,7 +206,7 @@ class TrademarkScraper:
         headers_form = self.headers.copy()
         headers_form["Content-Type"] = "application/x-www-form-urlencoded"
         self._human_delay()
-        res = self.session.post(f"{BASE_URL}/TradeMarkApplication/ViewRegistration", headers=headers_form, data=form_data, timeout=(5, 15))
+        res = self.session.post(f"{BASE_URL}/TradeMarkApplication/ViewRegistration", headers=headers_form, data=form_data, timeout=(10, 35))
         return res.text
 
     def _get_safe_tab_token(self) -> str:
@@ -251,9 +251,9 @@ class TrademarkScraper:
             }
 
             self._human_delay()
-            res = self.session.post(f"{BASE_URL}/RegisteredTM/Details", headers=headers_form, data={'token': det_token}, timeout=(5, 15))
+            res = self.session.post(f"{BASE_URL}/RegisteredTM/Details", headers=headers_form, data={'token': det_token}, timeout=(10, 30))
             if res.status_code != 200 or not res.text.strip():
-                res = self.session.post(f"{BASE_URL}/RegisteredTM/ViewAppDetails", headers=headers_form, data={'token': det_token}, timeout=(5, 15))
+                res = self.session.post(f"{BASE_URL}/RegisteredTM/ViewAppDetails", headers=headers_form, data={'token': det_token}, timeout=(10, 30))
             if res.status_code != 200:
                 self._log(f"[WARNING] 🟡 Modal Details API returned status {res.status_code}")
                 return {}
@@ -339,7 +339,7 @@ class TrademarkScraper:
             res = None
             for ep in endpoints_to_try:
                 try:
-                    candidate_res = self.session.post(ep, headers=headers_form, data={'token': doc_token}, timeout=(5, 15))
+                    candidate_res = self.session.post(ep, headers=headers_form, data={'token': doc_token}, timeout=(10, 30))
                     if candidate_res.status_code == 200 and ("<table" in candidate_res.text.lower() or "document" in candidate_res.text.lower()):
                         res = candidate_res
                         break

@@ -432,11 +432,6 @@ function Dashboard({ user, onLogout, onOpenAdmin }) {
             {quotaInfo.is_unlimited ? '👑 Admin (Unlimited)' : `Quota: ${quotaInfo.used}/${quotaInfo.limit}`}
           </span>
         </div>
-        {user.is_admin && (
-          <button className="btn-admin-portal-top" onClick={onOpenAdmin} title="Open Admin Control Panel">
-            ⚙ Admin Portal
-          </button>
-        )}
         <button className="logout-btn" onClick={onLogout} title="Sign Out">⏻</button>
       </div>
 
