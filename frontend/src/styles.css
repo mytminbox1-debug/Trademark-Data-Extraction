@@ -81,66 +81,173 @@ body {
 .run-status.running .status-indicator-dot { background: #10b981; box-shadow: 0 0 10px #10b981; animation: pulseGlow 1.4s ease-in-out infinite; }
 @keyframes pulseGlow { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.4; transform: scale(1.3); } }
 
-/* Active Scraper Live Progress Banner - Cyber Obsidian Glassmorphism */
-.active-scraper-banner {
+/* Permanent Scraper Execution Pipeline Card - Zero-Flicker Cyber Obsidian */
+.scraper-pipeline-card {
   background: linear-gradient(135deg, #091322 0%, #0d1e38 50%, #0a172c 100%);
-  border: 1px solid rgba(56, 189, 248, 0.28);
+  border: 1px solid rgba(56, 189, 248, 0.22);
   border-radius: 14px;
   padding: 16px 20px;
   margin-bottom: 18px;
-  box-shadow: 0 12px 32px -4px rgba(0, 0, 0, 0.5), 0 0 20px rgba(56, 189, 248, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.1);
-  transition: all 0.3s ease;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
   position: relative;
   overflow: hidden;
 }
 
-.banner-header {
+.scraper-pipeline-card.state-active {
+  border-color: rgba(56, 189, 248, 0.45);
+  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.5), 0 0 24px rgba(56, 189, 248, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.scraper-pipeline-card.state-paused {
+  background: linear-gradient(135deg, #18150f 0%, #241d10 100%);
+  border-color: rgba(245, 158, 11, 0.4);
+}
+
+.scraper-pipeline-card.state-completed {
+  background: linear-gradient(135deg, #071a17 0%, #0c2922 100%);
+  border-color: rgba(16, 185, 129, 0.4);
+}
+
+.scraper-pipeline-card.state-idle {
+  background: #0b1424;
+  border-color: rgba(255, 255, 255, 0.08);
+  opacity: 0.95;
+}
+
+/* Top Row Layout */
+.pipeline-top-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 14px;
   flex-wrap: wrap;
-  margin-bottom: 4px;
 }
 
-.banner-title {
+.pipeline-status-group {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
+  min-width: 0;
+}
+
+.pipeline-indicator-beacon {
+  position: relative;
+  width: 14px;
+  height: 14px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.beacon-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: block;
+}
+
+.beacon-dot.pulse-green {
+  background: #10b981;
+  box-shadow: 0 0 10px #10b981, 0 0 4px #34d399;
+  animation: pulseGlow 1.2s infinite ease-in-out;
+}
+
+.beacon-dot.amber { background: #f59e0b; box-shadow: 0 0 8px #f59e0b; }
+.beacon-dot.emerald { background: #10b981; box-shadow: 0 0 8px #10b981; }
+.beacon-dot.slate { background: #64748b; }
+
+.pipeline-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pipeline-main-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-size: 13.5px;
   color: #f1f5f9;
   font-family: 'Space Grotesk', sans-serif;
   font-weight: 600;
+  flex-wrap: wrap;
 }
 
-.banner-title strong {
+.live-tag {
+  font-size: 9.5px;
+  font-weight: 800;
+  background: rgba(16, 185, 129, 0.2);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  padding: 1px 6px;
+  border-radius: 4px;
+  letter-spacing: 0.06em;
+}
+
+.paused-tag {
+  font-size: 9.5px;
+  font-weight: 800;
+  background: rgba(245, 158, 11, 0.2);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  padding: 1px 6px;
+  border-radius: 4px;
+  letter-spacing: 0.06em;
+}
+
+.completed-tag {
+  font-size: 9.5px;
+  font-weight: 800;
+  background: rgba(16, 185, 129, 0.25);
+  color: #6ee7b7;
+  border: 1px solid rgba(16, 185, 129, 0.5);
+  padding: 1px 6px;
+  border-radius: 4px;
+  letter-spacing: 0.06em;
+}
+
+.idle-tag {
+  font-size: 9.5px;
+  font-weight: 800;
+  background: rgba(148, 163, 184, 0.15);
+  color: #94a3b8;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  padding: 1px 6px;
+  border-radius: 4px;
+  letter-spacing: 0.06em;
+}
+
+.app-badge-highlight {
   color: #38bdf8;
   font-weight: 700;
-  background: rgba(56, 189, 248, 0.12);
-  padding: 2px 8px;
+  background: rgba(56, 189, 248, 0.14);
+  padding: 2px 9px;
   border-radius: 6px;
-  border: 1px solid rgba(56, 189, 248, 0.25);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  font-family: 'Space Grotesk', monospace;
   letter-spacing: 0.02em;
 }
 
-.live-pulse-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: #10b981;
-  box-shadow: 0 0 12px #10b981, 0 0 4px #34d399;
-  animation: pulseGlow 1.2s infinite ease-in-out;
-  display: inline-block;
-  flex-shrink: 0;
+.pipeline-sub-info {
+  font-size: 11.5px;
+  color: #94a3b8;
+  font-weight: 500;
 }
 
-.banner-step-badge {
+.pipeline-right-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pipeline-step-badge {
   background: rgba(14, 165, 233, 0.12);
   border: 1px solid rgba(56, 189, 248, 0.35);
   color: #7dd3fc;
   font-size: 12px;
   font-weight: 600;
-  padding: 4px 12px;
+  padding: 5px 12px;
   border-radius: 20px;
   display: inline-flex;
   align-items: center;
@@ -148,7 +255,7 @@ body {
   box-shadow: 0 2px 8px rgba(14, 165, 233, 0.15);
 }
 
-.badge-step-dot {
+.micro-step-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -157,50 +264,23 @@ body {
   animation: pulseGlow 1s infinite;
 }
 
-/* Modern Dynamic Progress Bar with High-Speed Laser Particle Stream */
-.banner-progress-section {
+.pipeline-pct-badge {
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 13px;
+  font-weight: 700;
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  padding: 4px 10px;
+  border-radius: 8px;
+}
+
+/* Precision Animated Gradient Progress Bar */
+.pipeline-progress-container {
   margin: 12px 0 14px;
 }
 
-.banner-progress-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 7px;
-}
-
-.banner-progress-sublabel {
-  font-size: 11.5px;
-  color: #94a3b8;
-  font-weight: 500;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.banner-progress-sublabel strong {
-  color: #38bdf8;
-  font-weight: 700;
-}
-
-.pulse-activity-ring {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #38bdf8;
-  box-shadow: 0 0 8px #38bdf8;
-  animation: pulseGlow 1.2s infinite ease-in-out;
-}
-
-.banner-progress-percent {
-  font-family: 'Space Grotesk', sans-serif;
-  font-size: 12.5px;
-  font-weight: 700;
-  color: #38bdf8;
-  letter-spacing: 0.02em;
-}
-
-.banner-progress-track {
+.pipeline-progress-track {
   position: relative;
   width: 100%;
   height: 8px;
@@ -208,36 +288,36 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 999px;
   overflow: hidden;
-  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.4);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.5);
 }
 
-.banner-progress-fill {
+.pipeline-progress-fill {
   position: relative;
   height: 100%;
   border-radius: 999px;
   background: linear-gradient(90deg, #6366f1 0%, #38bdf8 55%, #10b981 100%);
-  transition: width 0.6s cubic-bezier(0.34, 1.3, 0.64, 1);
-  box-shadow: 0 0 14px rgba(56, 189, 248, 0.45);
+  transition: width 0.7s cubic-bezier(0.25, 1, 0.5, 1);
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.5);
   overflow: hidden;
 }
 
-.banner-progress-glow-beam {
+.pipeline-laser-beam {
   position: absolute;
   top: 0;
   left: 0;
   right: 0;
   bottom: 0;
-  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.5) 50%, transparent 100%);
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.65) 50%, transparent 100%);
   background-size: 200% 100%;
-  animation: liveStreamBeam 1.6s linear infinite;
+  animation: pipelineLaser 1.8s linear infinite;
 }
 
-@keyframes liveStreamBeam {
+@keyframes pipelineLaser {
   0% { transform: translateX(-100%); }
   100% { transform: translateX(100%); }
 }
 
-.banner-progress-head-dot {
+.pipeline-leading-spark {
   position: absolute;
   right: 0;
   top: 50%;
@@ -249,14 +329,14 @@ body {
   box-shadow: 0 0 8px #ffffff, 0 0 14px #38bdf8;
 }
 
-/* Stepper Pipeline Cards */
-.banner-stepper {
+/* 5-Step Connected Cyber Stepper Nodes */
+.pipeline-steps-grid {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
   gap: 10px;
 }
 
-.step-node {
+.pipeline-step-item {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -267,19 +347,23 @@ body {
   transition: all 0.25s ease;
 }
 
-.step-node.active {
+.pipeline-step-item.step-current {
   background: linear-gradient(135deg, rgba(14, 165, 233, 0.18) 0%, rgba(99, 102, 241, 0.15) 100%);
   border-color: rgba(56, 189, 248, 0.55);
   box-shadow: 0 4px 16px rgba(14, 165, 233, 0.22), inset 0 0 12px rgba(56, 189, 248, 0.1);
   transform: translateY(-1px);
 }
 
-.step-node.completed {
+.pipeline-step-item.step-done {
   background: rgba(16, 185, 129, 0.08);
   border-color: rgba(16, 185, 129, 0.35);
 }
 
-.step-badge-indicator {
+.pipeline-step-item.step-waiting {
+  opacity: 0.65;
+}
+
+.step-num-pill {
   width: 22px;
   height: 22px;
   border-radius: 7px;
@@ -294,7 +378,7 @@ body {
   transition: all 0.2s ease;
 }
 
-.step-node.active .step-badge-indicator {
+.pipeline-step-item.step-current .step-num-pill {
   background: #0284c7;
   color: #ffffff;
   border-color: #38bdf8;
@@ -302,19 +386,19 @@ body {
   animation: pulseGlow 1.4s infinite;
 }
 
-.step-node.completed .step-badge-indicator {
+.pipeline-step-item.step-done .step-num-pill {
   background: rgba(16, 185, 129, 0.2);
   color: #34d399;
   border-color: rgba(16, 185, 129, 0.4);
 }
 
-.step-content {
+.step-text-col {
   display: flex;
   flex-direction: column;
   min-width: 0;
 }
 
-.step-title {
+.step-name {
   font-size: 11.5px;
   font-weight: 700;
   color: #e2e8f0;
@@ -323,15 +407,15 @@ body {
   text-overflow: ellipsis;
 }
 
-.step-node.active .step-title {
+.pipeline-step-item.step-current .step-name {
   color: #38bdf8;
 }
 
-.step-node.completed .step-title {
+.pipeline-step-item.step-done .step-name {
   color: #a7f3d0;
 }
 
-.step-subtitle {
+.step-desc {
   font-size: 9.5px;
   color: #64748b;
   white-space: nowrap;
@@ -340,12 +424,12 @@ body {
   font-weight: 500;
 }
 
-.step-node.active .step-subtitle {
+.pipeline-step-item.step-current .step-desc {
   color: #93c5fd;
 }
 
 @media(max-width: 768px) {
-  .banner-stepper { grid-template-columns: repeat(2, 1fr); }
+  .pipeline-steps-grid { grid-template-columns: repeat(2, 1fr); }
 }
 
 @media(max-width: 768px) { .banner-stepper { grid-template-columns: repeat(2, 1fr); } }

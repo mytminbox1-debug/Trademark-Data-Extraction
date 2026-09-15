@@ -391,23 +391,28 @@ function Dashboard({ user, onLogout, onOpenAdmin }) {
 
   const isQuotaReached = !quotaInfo.is_unlimited && quotaInfo.limit > 0 && quotaInfo.used >= quotaInfo.limit
   const hasPendingItems = Boolean((status.pending > 0 || displayPending > 0) && displayTotal > 0)
-  const isAllCompleted = Boolean(displayTotal > 0 && displayPending === 0 && !status.is_running)
-  const isUserPaused = Boolean(status.stop_requested && !status.is_running)
-
-  // Visible continuously while running or while pending records exist in queue
-  // Hides ONLY when all records are completed (displayPending === 0) OR user pauses it OR queue is empty
-  const isBannerVisible = Boolean(
-    (status.is_running || hasPendingItems) &&
-    !isUserPaused &&
-    !isAllCompleted &&
-    (!isQuotaReached || status.is_running)
+  const isScrapingActive = Boolean(
+    status.is_running ||
+    (hasPendingItems && !status.stop_requested && !isQuotaReached)
   )
+  const isUserPaused = Boolean(status.stop_requested && hasPendingItems && !status.is_running)
+  const isAllCompleted = Boolean(displayTotal > 0 && displayPending === 0 && !status.is_running && !status.stop_requested)
+  const isIdle = !isScrapingActive && !isUserPaused && !isAllCompleted
+
+  let currentStepPct = 0
+  if (isScrapingActive) {
+    currentStepPct = Math.min(100, Math.max(15, (status.step_number || 1) * 20))
+  } else if (isAllCompleted) {
+    currentStepPct = 100
+  } else if (isUserPaused) {
+    currentStepPct = Math.min(100, Math.max(15, (status.step_number || 1) * 20))
+  }
 
   return <div className="app-shell">
     <header className="topbar">
       <div className="brand-mark">▥</div>
       <div className="brand-copy"><h1>IP India Trademark Intelligence</h1><p>Trademark data and document extraction</p></div>
-      <div className={`run-status ${isBannerVisible ? 'running' : ''}`}>
+      <div className={`run-status ${isScrapingActive ? 'running' : ''}`}>
         <span className="status-indicator-dot" />
         <span>
           {status.is_running
@@ -462,17 +467,17 @@ function Dashboard({ user, onLogout, onOpenAdmin }) {
             <button className={mode === 'single' ? 'active' : ''} onClick={() => setMode('single')}>▦ Manual Input</button>
             <button className={mode === 'upload' ? 'active' : ''} onClick={() => setMode('upload')}>▤ Excel Upload</button>
           </div>
-          <button className="pause" disabled={!isBannerVisible} onClick={stopScraping}>Ⅱ Pause Worker</button>
+          <button className="pause" disabled={!isScrapingActive} onClick={stopScraping}>Ⅱ Pause Worker</button>
           {mode === 'single' ? (
             <div className="input-stack">
               <input value={numbers} onChange={(event) => setNumbers(event.target.value)} placeholder="Application Numbers" />
-              <button className="success" disabled={isBannerVisible} onClick={submitNumbers}>▶ Start Scraper</button>
+              <button className="success" disabled={isScrapingActive} onClick={submitNumbers}>▶ Start Scraper</button>
             </div>
           ) : (
             <div className="upload-stack">
               <button className="dropzone" onClick={() => fileInput.current?.click()}>☁ <span>Upload Excel (.xlsx)<small>Use the "trademark Numbers" column</small></span></button>
               <input ref={fileInput} type="file" accept=".xlsx" hidden onChange={uploadFile} />
-              <button className="success" disabled={isBannerVisible} onClick={startScraping}>▶ Start Scraper</button>
+              <button className="success" disabled={isScrapingActive} onClick={startScraping}>▶ Start Scraper</button>
             </div>
           )}
         </section>
@@ -491,96 +496,127 @@ function Dashboard({ user, onLogout, onOpenAdmin }) {
       </aside>
 
       <main className="panel results-panel">
-        {/* Continuous Live Extraction Progress Banner: Remains visible while scraper is running or queue has pending items */}
-        {isBannerVisible ? (
-          <div className="active-scraper-banner">
-            <div className="banner-header">
-              <div className="banner-title">
-                <span className="live-pulse-dot" />
-                <span>
-                  {status.current_app
-                    ? <>Active Extraction in Progress: <strong>#{status.current_app}</strong></>
-                    : <>Active Extraction in Progress: <strong>{displayPending > 0 ? `${displayPending} pending in queue` : 'Active Task'}</strong></>}
-                </span>
+        {/* Permanent Seamless Live Extraction Pipeline Card - NEVER unmounts, zero flicker */}
+        <div className={`scraper-pipeline-card ${isScrapingActive ? 'state-active' : isUserPaused ? 'state-paused' : isAllCompleted ? 'state-completed' : 'state-idle'}`}>
+          <div className="pipeline-top-row">
+            <div className="pipeline-status-group">
+              <div className="pipeline-indicator-beacon">
+                <span className={`beacon-dot ${isScrapingActive ? 'pulse-green' : isUserPaused ? 'amber' : isAllCompleted ? 'emerald' : 'slate'}`} />
+                <span className="beacon-ring" />
               </div>
-              <span className="banner-step-badge">
-                <span className="badge-step-dot" />
-                {status.current_step && status.current_step !== 'System Idle'
-                  ? status.current_step
-                  : (status.is_running ? 'Processing Pipeline...' : 'Queue Processing...')}
-              </span>
+              <div className="pipeline-title-wrap">
+                <div className="pipeline-main-title">
+                  {isScrapingActive ? (
+                    <>
+                      <span className="live-tag">LIVE</span>
+                      <span>Target Application:</span>
+                      <strong className="app-badge-highlight">#{status.current_app || 'Initializing...'}</strong>
+                    </>
+                  ) : isUserPaused ? (
+                    <>
+                      <span className="paused-tag">PAUSED</span>
+                      <span>Scraper Suspended:</span>
+                      <strong>{displayPending} pending items</strong>
+                    </>
+                  ) : isAllCompleted ? (
+                    <>
+                      <span className="completed-tag">COMPLETED</span>
+                      <span>Queue Finished:</span>
+                      <strong>All {displayTotal} applications extracted</strong>
+                    </>
+                  ) : (
+                    <>
+                      <span className="idle-tag">STANDBY</span>
+                      <span>Pipeline Engine Ready:</span>
+                      <strong>Awaiting next task</strong>
+                    </>
+                  )}
+                </div>
+                <div className="pipeline-sub-info">
+                  {isScrapingActive
+                    ? `Queue Progress: ${displayCompleted} of ${displayTotal} processed (${displayPending} remaining)`
+                    : isUserPaused
+                    ? `Execution halted by user • Click Start Scraper to continue`
+                    : isAllCompleted
+                    ? `Extraction finished • Data saved & exported ready`
+                    : `Upload Excel file or enter Application numbers to begin`}
+                </div>
+              </div>
             </div>
 
-            <div className="banner-progress-section">
-              <div className="banner-progress-header">
-                <span className="banner-progress-sublabel">
-                  <span className="pulse-activity-ring" />
-                  Live Pipeline Execution: <strong>Step {status.step_number || 1} of 5</strong>
-                </span>
-                <span className="banner-progress-percent">
-                  {Math.min(100, Math.max(15, (status.step_number || 1) * 20))}%
+            <div className="pipeline-right-meta">
+              <div className="pipeline-step-badge">
+                <span className="micro-step-dot" />
+                <span className="step-badge-text">
+                  {isScrapingActive
+                    ? (status.current_step && status.current_step !== 'System Idle' ? status.current_step : 'Processing Pipeline...')
+                    : isUserPaused
+                    ? 'Worker Paused'
+                    : isAllCompleted
+                    ? 'All Steps Finished'
+                    : 'System Idle'}
                 </span>
               </div>
-              <div className="banner-progress-track">
-                <div
-                  className="banner-progress-fill"
-                  style={{ width: `${Math.min(100, Math.max(15, (status.step_number || 1) * 20))}%` }}
-                >
-                  <div className="banner-progress-glow-beam" />
-                  <div className="banner-progress-head-dot" />
-                </div>
-              </div>
+              <span className="pipeline-pct-badge">{currentStepPct}%</span>
             </div>
+          </div>
 
-            <div className="banner-stepper">
-              <div className={`step-node ${status.step_number > 1 ? 'completed' : (status.step_number === 1 || !status.step_number) ? 'active' : ''}`}>
-                <div className="step-badge-indicator">
-                  {status.step_number > 1 ? '✓' : '1'}
-                </div>
-                <div className="step-content">
-                  <span className="step-title">Session</span>
-                  <span className="step-subtitle">Handshake</span>
-                </div>
-              </div>
-              <div className={`step-node ${status.step_number > 2 ? 'completed' : status.step_number === 2 ? 'active' : ''}`}>
-                <div className="step-badge-indicator">
-                  {status.step_number > 2 ? '✓' : '2'}
-                </div>
-                <div className="step-content">
-                  <span className="step-title">CAPTCHA</span>
-                  <span className="step-subtitle">Math Solver</span>
-                </div>
-              </div>
-              <div className={`step-node ${status.step_number > 3 ? 'completed' : status.step_number === 3 ? 'active' : ''}`}>
-                <div className="step-badge-indicator">
-                  {status.step_number > 3 ? '✓' : '3'}
-                </div>
-                <div className="step-content">
-                  <span className="step-title">Search</span>
-                  <span className="step-subtitle">IP Registry</span>
-                </div>
-              </div>
-              <div className={`step-node ${status.step_number > 4 ? 'completed' : status.step_number === 4 ? 'active' : ''}`}>
-                <div className="step-badge-indicator">
-                  {status.step_number > 4 ? '✓' : '4'}
-                </div>
-                <div className="step-content">
-                  <span className="step-title">Details</span>
-                  <span className="step-subtitle">Data Parse</span>
-                </div>
-              </div>
-              <div className={`step-node ${status.step_number >= 5 ? 'completed' : status.step_number === 5 ? 'active' : ''}`}>
-                <div className="step-badge-indicator">
-                  {status.step_number > 5 ? '✓' : '5'}
-                </div>
-                <div className="step-content">
-                  <span className="step-title">Documents</span>
-                  <span className="step-subtitle">PDF Engine</span>
-                </div>
+          {/* Precision Gradient Progress Line */}
+          <div className="pipeline-progress-container">
+            <div className="pipeline-progress-track">
+              <div
+                className={`pipeline-progress-fill ${isScrapingActive ? 'animating' : ''}`}
+                style={{ width: `${currentStepPct}%` }}
+              >
+                {isScrapingActive && <div className="pipeline-laser-beam" />}
+                {isScrapingActive && <div className="pipeline-leading-spark" />}
               </div>
             </div>
           </div>
-        ) : null}
+
+          {/* 5-Step Connected Cyber Stepper Nodes */}
+          <div className="pipeline-steps-grid">
+            <div className={`pipeline-step-item ${(status.step_number > 1 || isAllCompleted) ? 'step-done' : (status.step_number === 1 && isScrapingActive) ? 'step-current' : 'step-waiting'}`}>
+              <div className="step-num-pill">{(status.step_number > 1 || isAllCompleted) ? '✓' : '1'}</div>
+              <div className="step-text-col">
+                <span className="step-name">Session & Auth</span>
+                <span className="step-desc">IP India Handshake</span>
+              </div>
+            </div>
+
+            <div className={`pipeline-step-item ${(status.step_number > 2 || isAllCompleted) ? 'step-done' : (status.step_number === 2 && isScrapingActive) ? 'step-current' : 'step-waiting'}`}>
+              <div className="step-num-pill">{(status.step_number > 2 || isAllCompleted) ? '✓' : '2'}</div>
+              <div className="step-text-col">
+                <span className="step-name">Arithmetic CAPTCHA</span>
+                <span className="step-desc">Math Solver</span>
+              </div>
+            </div>
+
+            <div className={`pipeline-step-item ${(status.step_number > 3 || isAllCompleted) ? 'step-done' : (status.step_number === 3 && isScrapingActive) ? 'step-current' : 'step-waiting'}`}>
+              <div className="step-num-pill">{(status.step_number > 3 || isAllCompleted) ? '✓' : '3'}</div>
+              <div className="step-text-col">
+                <span className="step-name">Registry Search</span>
+                <span className="step-desc">National Mode Query</span>
+              </div>
+            </div>
+
+            <div className={`pipeline-step-item ${(status.step_number > 4 || isAllCompleted) ? 'step-done' : (status.step_number === 4 && isScrapingActive) ? 'step-current' : 'step-waiting'}`}>
+              <div className="step-num-pill">{(status.step_number > 4 || isAllCompleted) ? '✓' : '4'}</div>
+              <div className="step-text-col">
+                <span className="step-name">Modal Details</span>
+                <span className="step-desc">Table Data Parsing</span>
+              </div>
+            </div>
+
+            <div className={`pipeline-step-item ${(status.step_number >= 5 || isAllCompleted) ? 'step-done' : (status.step_number === 5 && isScrapingActive) ? 'step-current' : 'step-waiting'}`}>
+              <div className="step-num-pill">{(status.step_number >= 5 || isAllCompleted) ? '✓' : '5'}</div>
+              <div className="step-text-col">
+                <span className="step-name">Documents</span>
+                <span className="step-desc">PDF Extraction Vault</span>
+              </div>
+            </div>
+          </div>
+        </div>
 
         <div className="results-toolbar">
           <div>
