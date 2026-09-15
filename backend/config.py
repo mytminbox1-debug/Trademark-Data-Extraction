@@ -9,10 +9,13 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Base URLs & Endpoints
 BASE_URL = "https://tmrsearch.ipindia.gov.in/estatus"
 
-# Normalize PostgreSQL URL if provided by Render (postgres:// -> postgresql://)
+# Normalize PostgreSQL URL if provided by Render (postgres:// or postgresql:// -> postgresql+psycopg://)
 _raw_db_url = os.getenv("DATABASE_URL", "").strip()
-if _raw_db_url.startswith("postgres://"):
-    _raw_db_url = _raw_db_url.replace("postgres://", "postgresql://", 1)
+if _raw_db_url:
+    if _raw_db_url.startswith("postgres://"):
+        _raw_db_url = _raw_db_url.replace("postgres://", "postgresql+psycopg://", 1)
+    elif _raw_db_url.startswith("postgresql://") and not _raw_db_url.startswith("postgresql+"):
+        _raw_db_url = _raw_db_url.replace("postgresql://", "postgresql+psycopg://", 1)
 
 # Default to SQLite if no DATABASE_URL is provided
 if not _raw_db_url:
