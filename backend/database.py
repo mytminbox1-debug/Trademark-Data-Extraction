@@ -257,6 +257,25 @@ def _seed_env_users() -> None:
             ))
         print(f"[INFO] Created user '{username}' ({full_name})")
 
+    # 4. Seed initial system_auth_config in database if empty
+    try:
+        with SessionLocal.begin() as session:
+            count = session.scalar(select(func.count(SystemAuthConfig.id)))
+            if count == 0:
+                from backend.config import EMAIL, APP_PASSWORD, MOBILE
+                if EMAIL and APP_PASSWORD:
+                    session.add(SystemAuthConfig(
+                        email=EMAIL.strip(),
+                        app_password=APP_PASSWORD.strip(),
+                        mobile=MOBILE.strip() if MOBILE else "",
+                        is_active=True,
+                        updated_by="initial_seed",
+                        updated_at=datetime.now(timezone.utc)
+                    ))
+                    print(f"[INFO] Seeded initial OTP auth credentials in database for '{EMAIL}'")
+    except Exception as e:
+        print(f"[WARN] Error seeding system_auth_config: {e}")
+
 
 def verify_user(username: str, password: str):
     """Verify credentials. Returns user dict on success, None on failure."""
