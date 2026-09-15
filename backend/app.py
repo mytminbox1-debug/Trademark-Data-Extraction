@@ -381,43 +381,61 @@ def run_scraping_worker(generation=None, username: str = ""):
 
             log_message(f"[INFO] 🔵 Processing application #{app_no} ({len(df) - len(pending_rows) + 1}/{len(df)})...", app_no, username)
 
-            try:
-                check_stop_requested(username)
-                result = scraper.scrape_trademark(app_no)
-                result["Requested By"] = username
+            app_scraped_successfully = False
+            max_app_attempts = 2
 
-                with lock:
-                    if state["stop_requested"] or (generation is not None and generation != state.get("generation")):
-                        raise ScraperStoppedException("Scraping cancelled before committing the result.")
+            for attempt in range(1, max_app_attempts + 1):
+                try:
+                    check_stop_requested(username)
+                    result = scraper.scrape_trademark(app_no)
+                    result["Requested By"] = username
 
-                df.loc[next_idx, "status"] = "Done"
+                    with lock:
+                        if state["stop_requested"] or (generation is not None and generation != state.get("generation")):
+                            raise ScraperStoppedException("Scraping cancelled before committing the result.")
 
-                # Update or append result
-                existing_idx = next((i for i, item in enumerate(all_data) if str(item.get("Application Number")) == app_no), None)
-                if existing_idx is not None:
-                    all_data[existing_idx] = result
-                else:
-                    all_data.append(result)
+                    df.loc[next_idx, "status"] = "Done"
 
-                with lock:
-                    if state["stop_requested"] or (generation is not None and generation != state.get("generation")):
-                        raise ScraperStoppedException("Scraping cancelled before committing the result.")
-                    save_input_df(df, username)
-                    save_output_json_and_excel(all_data, username)
-                    state["completed"] = state.get("completed", 0) + 1
+                    # Update or append result
+                    existing_idx = next((i for i, item in enumerate(all_data) if str(item.get("Application Number")) == app_no), None)
+                    if existing_idx is not None:
+                        all_data[existing_idx] = result
+                    else:
+                        all_data.append(result)
 
-                pdf_count = len(result.get("Document Info", []))
-                log_message(f"[SUCCESS] 🟢 Completed ({pdf_count} docs for #{app_no}).", app_no, username)
-                log_message(f"[SUCCESS] 🟢 Scraped #{app_no} - Applicant: '{result.get('Applicant Name')}'", app_no, username)
-            except ScraperStoppedException as e:
-                log_message(f"[WARNING] 🟡 Scraping worker paused: {e}", username=username)
-                return
-            except Exception as e:
-                log_message(f"[ERROR] 🔴 Error scraping #{app_no}: {e}", app_no, username)
-                df.loc[next_idx, "status"] = "Done"  # Mark done to avoid blocking remaining queue
-                save_input_df(df, username)
-                with lock:
-                    state["failed"] = state.get("failed", 0) + 1
+                    with lock:
+                        if state["stop_requested"] or (generation is not None and generation != state.get("generation")):
+                            raise ScraperStoppedException("Scraping cancelled before committing the result.")
+                        save_input_df(df, username)
+                        save_output_json_and_excel(all_data, username)
+                        state["completed"] = state.get("completed", 0) + 1
+
+                    pdf_count = len(result.get("Document Info", []))
+                    log_message(f"[SUCCESS] 🟢 Completed ({pdf_count} docs for #{app_no}).", app_no, username)
+                    log_message(f"[SUCCESS] 🟢 Scraped #{app_no} - Applicant: '{result.get('Applicant Name')}'", app_no, username)
+                    app_scraped_successfully = True
+                    break
+                except ScraperStoppedException as e:
+                    log_message(f"[WARNING] 🟡 Scraping worker paused: {e}", username=username)
+                    return
+                except Exception as e:
+                    if attempt < max_app_attempts:
+                        log_message(f"[WARNING] 🟡 Attempt {attempt}/{max_app_attempts} for #{app_no} encountered issue: {e}. Re-authenticating session and retrying...", app_no, username)
+                        try:
+                            from backend.auth_handler import load_or_refresh_cookies
+                            load_or_refresh_cookies(scraper.session, scraper.headers, username=username, force_refresh=True)
+                            scraper._search_mode_initialized = False
+                        except Exception:
+                            pass
+                        time.sleep(2)
+                        continue
+                    else:
+                        log_message(f"[ERROR] 🔴 Error scraping #{app_no}: {e}", app_no, username)
+                        df.loc[next_idx, "status"] = "Done"  # Mark done to avoid blocking remaining queue
+                        save_input_df(df, username)
+                        with lock:
+                            state["failed"] = state.get("failed", 0) + 1
+                        break
 
             # Check if stop requested before cooling down
             with lock:

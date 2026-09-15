@@ -94,6 +94,15 @@ def get_otp_from_gmail(timeout=IMAP_TIMEOUT_SECONDS, min_time=None, username: st
     return ""
 
 
+def invalidate_cookies():
+    """Removes cached cookies.json to force re-authentication on the next request."""
+    try:
+        if os.path.exists(COOKIES_FILE):
+            os.remove(COOKIES_FILE)
+    except Exception:
+        pass
+
+
 def login(session: requests.Session, username: str = "", retry_count: int = 0, max_retries: int = 3) -> dict:
     """
     Performs pure REST API authentication with IP India OTP portal.
@@ -103,13 +112,14 @@ def login(session: requests.Session, username: str = "", retry_count: int = 0, m
     headers = {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
     }
+    req_timeout = (5, 12)
 
     try:
         log_message("[INFO] 🔵 [Step 1/5] Initializing HTTP Session & Cookies...", username=username)
-        session.get(BASE_URL, headers=headers, timeout=10)
+        session.get(BASE_URL, headers=headers, timeout=req_timeout)
 
         log_message("[INFO] 🔵 [Step 2/5] Fetching Arithmetic CAPTCHA...", username=username)
-        r_cap = session.get(f"{BASE_URL}/Otp/GetCaptcha", headers=headers, timeout=10)
+        r_cap = session.get(f"{BASE_URL}/Otp/GetCaptcha", headers=headers, timeout=req_timeout)
         captcha_q = r_cap.json()["question"]
         captcha_ans = solve_math_captcha(captcha_q)
         log_message(f"[INFO] 🔵 CAPTCHA Question: '{captcha_q}' -> Solved Answer: {captcha_ans}", username=username)
@@ -137,7 +147,7 @@ def login(session: requests.Session, username: str = "", retry_count: int = 0, m
             f"{BASE_URL}/Otp/SendOtp",
             json=payload_send,
             headers={'Content-Type': 'application/json', 'User-Agent': headers['User-Agent']},
-            timeout=10
+            timeout=req_timeout
         )
         res_send = r_send.json()
 
@@ -180,14 +190,14 @@ def login(session: requests.Session, username: str = "", retry_count: int = 0, m
             mobile_num = curr_mobile
             log_message(f"[INFO] 🔵 Email OTP timeout. Triggering Mobile SMS Fallback to ({mobile_num})...", username=username)
 
-            r_cap_fb = session.get(f"{BASE_URL}/Otp/GetCaptcha", headers=headers, timeout=10)
+            r_cap_fb = session.get(f"{BASE_URL}/Otp/GetCaptcha", headers=headers, timeout=req_timeout)
             ans_fb = solve_math_captcha(r_cap_fb.json()["question"])
 
             r_send_fb = session.post(
                 f"{BASE_URL}/Otp/SendOtp",
                 json={"Email": None, "Mobile": mobile_num, "CaptchaAnswer": int(ans_fb)},
                 headers={'Content-Type': 'application/json', 'User-Agent': headers['User-Agent']},
-                timeout=10
+                timeout=req_timeout
             )
             if r_send_fb.json().get("success"):
                 identifier_email = None
@@ -209,7 +219,7 @@ def login(session: requests.Session, username: str = "", retry_count: int = 0, m
             f"{BASE_URL}/Otp/VerifyOtp",
             json=payload_verify,
             headers={'Content-Type': 'application/json', 'User-Agent': headers['User-Agent']},
-            timeout=10
+            timeout=req_timeout
         )
         res_verify = r_verify.json()
 
@@ -220,7 +230,7 @@ def login(session: requests.Session, username: str = "", retry_count: int = 0, m
         tab_token = res_verify.get("tabToken", "")
         log_message("[SUCCESS] 🟢 Verification Successful! Tab Token received from IP India.", username=username)
 
-        session.get(f"{BASE_URL}/TradeMarkApplication/ViewRegistered", headers=headers, timeout=10)
+        session.get(f"{BASE_URL}/TradeMarkApplication/ViewRegistered", headers=headers, timeout=req_timeout)
 
         cookies_dict = session.cookies.get_dict()
         if tab_token:
@@ -244,13 +254,16 @@ def login(session: requests.Session, username: str = "", retry_count: int = 0, m
         return {}
 
 
-def load_or_refresh_cookies(session: requests.Session, global_headers: dict, username: str = "") -> dict:
+def load_or_refresh_cookies(session: requests.Session, global_headers: dict, username: str = "", force_refresh: bool = False) -> dict:
     """
-    Loads active session cookies from cookies.json or triggers login() if expired.
+    Loads active session cookies from cookies.json or triggers login() if expired or force_refresh is requested.
     Updates session cookie jar and global headers with TabToken.
     """
     try:
-        if os.path.exists(COOKIES_FILE):
+        if force_refresh:
+            invalidate_cookies()
+
+        if not force_refresh and os.path.exists(COOKIES_FILE):
             with open(COOKIES_FILE, "r", encoding="utf-8") as fp:
                 data_dic = json.load(fp)
 
