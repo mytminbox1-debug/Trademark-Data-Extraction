@@ -116,29 +116,46 @@ def log_message(msg: str, app_no: str = None, username: str = ""):
         state = get_user_scraper_state(username)
         state["last_active"] = time.time()
 
+        # Clean msg for UI action display (strip log level emojis/tags)
+        clean_action = re.sub(r"^\[.*?\]\s*[\U00010000-\U0010ffff\u2600-\u27ff]?\s*", "", msg).strip()
+        state["latest_action"] = clean_action
+
         # Parse active step from log message for live UI animation
-        if "Step 1" in msg or "Initializing HTTP" in msg:
-            state["current_step"] = "Step 1/5: Initializing Session & Tokens..."
+        if any(w in msg for w in ["Step 1", "Initializing HTTP", "OTP", "Gmail", "IMAP", "Authentication", "Session"]):
+            if "OTP" in msg or "Gmail" in msg:
+                state["current_step"] = "Step 1/5: Auto-Fetching & Verifying Gmail OTP..."
+            else:
+                state["current_step"] = "Step 1/5: Initializing HTTP Session & Tokens..."
             state["step_number"] = 1
-        elif "Step 2" in msg or "CAPTCHA" in msg:
-            state["current_step"] = "Step 2/5: Solving Arithmetic CAPTCHA..."
+        elif any(w in msg for w in ["Step 2", "CAPTCHA", "Captcha"]):
+            if "Solved" in msg or "Answer:" in msg:
+                state["current_step"] = "Step 2/5: Solved Arithmetic CAPTCHA..."
+            else:
+                state["current_step"] = "Step 2/5: Fetching & Solving Arithmetic CAPTCHA..."
             state["step_number"] = 2
-        elif "Step 3" in msg or "Submitting Search" in msg:
-            state["current_step"] = f"Step 3/5: Submitting Search Query for #{app_no or state.get('current_app', '')}..."
+        elif any(w in msg for w in ["Step 3", "Submitting Search", "ViewRegistration"]):
+            target_no = app_no or state.get('current_app', '')
+            state["current_step"] = f"Step 3/5: Submitting Search Query for #{target_no}..."
             state["step_number"] = 3
-        elif "Step 4" in msg or "modal" in msg.lower() or "Extracted main" in msg:
-            state["current_step"] = "Step 4/5: Extracting Trademark Details..."
+        elif any(w in msg for w in ["Step 4", "modal", "Modal", "Extracted main", "Details"]):
+            state["current_step"] = "Step 4/5: Extracting Details & Modal Data..."
             state["step_number"] = 4
-        elif "Step 5" in msg or "Downloading" in msg:
-            doc_part = msg.split("Downloading:")[-1].strip().strip("'") if "Downloading:" in msg else "Documents"
-            state["current_step"] = f"Step 5/5: Downloading {doc_part}..."
+        elif any(w in msg for w in ["Step 5", "Downloading", "downloaded", "Document", "PDF"]):
+            if "Downloading:" in msg:
+                doc_name = msg.split("Downloading:")[-1].strip().strip("'")
+                state["current_step"] = f"Step 5/5: Downloading '{doc_name[:35]}'..."
+            elif "Already downloaded:" in msg:
+                doc_name = msg.split("Already downloaded:")[-1].strip().strip("'")
+                state["current_step"] = f"Step 5/5: Verified '{doc_name[:35]}'..."
+            else:
+                state["current_step"] = "Step 5/5: Downloading Application Documents (PDFs)..."
             state["step_number"] = 5
         elif "Cooling down" in msg:
             state["current_step"] = "Anti-Bot Cooldown before next application..."
             state["step_number"] = 5
-        elif "OTP" in msg:
-            state["current_step"] = "Auto-Authenticating Session (Gmail OTP)..."
-            state["step_number"] = 1
+        elif "Completed" in msg or "Scraped #" in msg:
+            state["current_step"] = f"Completed #{app_no or state.get('current_app', '')} Successfully!"
+            state["step_number"] = 5
 
         # Store logs per-user
         if username not in user_logs:
@@ -518,6 +535,7 @@ def get_status():
         "current_app": current_app,
         "current_step": current_step,
         "step_number": step_number,
+        "latest_action": state.get("latest_action", ""),
         "total": total_count,
         "completed": completed_count,
         "pending": pending_count,

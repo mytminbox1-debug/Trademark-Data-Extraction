@@ -428,8 +428,85 @@ body {
   color: #93c5fd;
 }
 
+/* Real-time Pipeline Telemetry Bar */
+.pipeline-telemetry-bar {
+  margin-top: 14px;
+  background: rgba(6, 11, 22, 0.85);
+  border: 1px solid rgba(56, 189, 248, 0.16);
+  border-radius: 9px;
+  padding: 8px 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.5);
+}
+
+.telemetry-header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.telemetry-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #38bdf8;
+  box-shadow: 0 0 8px #38bdf8;
+  animation: pulseGlow 1.2s infinite ease-in-out;
+}
+
+.telemetry-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #64748b;
+  font-family: 'Space Grotesk', sans-serif;
+}
+
+.telemetry-stream {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: 'Fira Code', 'Courier New', monospace;
+  font-size: 11.5px;
+  color: #7dd3fc;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1;
+}
+
+.telemetry-code-prefix {
+  color: #38bdf8;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.telemetry-content {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.telemetry-cursor {
+  color: #38bdf8;
+  font-size: 11px;
+  animation: blinkCursor 0.9s infinite;
+  flex-shrink: 0;
+}
+
+@keyframes blinkCursor {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+
 @media(max-width: 768px) {
   .pipeline-steps-grid { grid-template-columns: repeat(2, 1fr); }
+  .pipeline-telemetry-bar { flex-direction: column; align-items: flex-start; gap: 6px; }
 }
 
 @media(max-width: 768px) { .banner-stepper { grid-template-columns: repeat(2, 1fr); } }

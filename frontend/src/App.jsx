@@ -401,7 +401,22 @@ function Dashboard({ user, onLogout, onOpenAdmin }) {
 
   let currentStepPct = 0
   if (isScrapingActive) {
-    currentStepPct = Math.min(100, Math.max(15, (status.step_number || 1) * 20))
+    const stepNum = status.step_number || 1
+    const lastAction = (status.latest_action || (status.logs && status.logs[status.logs.length - 1]) || '').toLowerCase()
+    
+    if (stepNum === 1) {
+      currentStepPct = lastAction.includes('verifying') ? 18 : lastAction.includes('otp') ? 14 : 10
+    } else if (stepNum === 2) {
+      currentStepPct = (lastAction.includes('solved') || lastAction.includes('answer')) ? 38 : lastAction.includes('captcha') ? 30 : 25
+    } else if (stepNum === 3) {
+      currentStepPct = 55
+    } else if (stepNum === 4) {
+      currentStepPct = (lastAction.includes('modal') || lastAction.includes('popup')) ? 78 : 70
+    } else if (stepNum === 5) {
+      currentStepPct = lastAction.includes('cooling') ? 98 : (lastAction.includes('completed') || lastAction.includes('scraped')) ? 96 : 88
+    } else {
+      currentStepPct = Math.min(96, Math.max(12, stepNum * 20))
+    }
   } else if (isAllCompleted) {
     currentStepPct = 100
   } else if (isUserPaused) {
@@ -614,6 +629,27 @@ function Dashboard({ user, onLogout, onOpenAdmin }) {
                 <span className="step-name">Documents</span>
                 <span className="step-desc">PDF Extraction Vault</span>
               </div>
+            </div>
+          </div>
+
+          {/* Real-time Activity Telemetry Stream */}
+          <div className="pipeline-telemetry-bar">
+            <div className="telemetry-header">
+              <span className="telemetry-live-dot" />
+              <span className="telemetry-label">Live Activity Stream:</span>
+            </div>
+            <div className="telemetry-stream">
+              <span className="telemetry-code-prefix">〉</span>
+              <span className="telemetry-content" title={status.latest_action || ''}>
+                {isScrapingActive
+                  ? (status.latest_action || (status.logs && status.logs.length ? status.logs[status.logs.length - 1].replace(/^\[\d{2}:\d{2}:\d{2}\]\s*/, '') : 'Processing application queue in real-time...'))
+                  : isUserPaused
+                  ? 'Worker paused. Queue execution suspended by user.'
+                  : isAllCompleted
+                  ? 'All records and documents extracted and synchronized successfully.'
+                  : 'Scraper engine idle. Upload Excel file or enter application numbers to begin.'}
+              </span>
+              {isScrapingActive && <span className="telemetry-cursor">▋</span>}
             </div>
           </div>
         </div>
