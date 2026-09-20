@@ -5,7 +5,7 @@ from datetime import datetime, timezone, timedelta
 
 import bcrypt
 import pandas as pd
-from sqlalchemy import DateTime, Integer, String, create_engine, func, select, JSON
+from sqlalchemy import DateTime, Integer, LargeBinary, String, create_engine, func, select, JSON
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 from backend.config import DATABASE_URL, INPUT_EXCEL_PATH, OUTPUT_JSON_PATH
@@ -66,6 +66,19 @@ class TrademarkRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
 
+class TrademarkDocument(Base):
+    """Stores authentic scraped PDF binaries permanently in PostgreSQL so container restarts don't lose them."""
+    __tablename__ = "trademark_documents"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    application_number: Mapped[str] = mapped_column(String(64), index=True)
+    filename: Mapped[str] = mapped_column(String(256), index=True)
+    doc_name: Mapped[str] = mapped_column(String(256), default="")
+    file_size: Mapped[int] = mapped_column(Integer, default=0)
+    pdf_data: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
 class ActivityLog(Base):
     __tablename__ = "activity_logs"
 
@@ -116,6 +129,29 @@ def init_db() -> None:
     except Exception as e:
         print(f"[WARN] Auto-migrate warning: {e}")
     _seed_env_users()
+    try:
+        _sync_disk_documents_to_db()
+    except Exception:
+        pass
+
+
+def _sync_disk_documents_to_db() -> None:
+    """Sync existing scraped PDF documents from local data/ directory to database."""
+    try:
+        from backend.config import DATA_DIR
+        if os.path.exists(DATA_DIR):
+            for item in os.listdir(DATA_DIR):
+                app_doc_dir = os.path.join(DATA_DIR, item, "documents")
+                if os.path.isdir(app_doc_dir):
+                    for fname in os.listdir(app_doc_dir):
+                        if fname.lower().endswith(".pdf"):
+                            fpath = os.path.join(app_doc_dir, fname)
+                            if os.path.exists(fpath) and os.path.getsize(fpath) > 100:
+                                with open(fpath, "rb") as fp:
+                                    pdf_bytes = fp.read()
+                                    save_scraped_document_binary(item, fname, fname.replace(".pdf", ""), pdf_bytes)
+    except Exception:
+        pass
 
 
 def _auto_migrate() -> None:
@@ -193,9 +229,83 @@ def _auto_migrate() -> None:
                     idx_name = idx["name"]
                     with engine.begin() as conn:
                         conn.execute(text(f"DROP INDEX IF EXISTS {idx_name}"))
-                    # Recreate as non-unique index
-                    with engine.begin() as conn:
-                        conn.execute(text(f"CREATE INDEX IF NOT EXISTS ix_{table_name}_app_number ON {table_name} (application_number)"))
+    # Create trademark_documents table if it doesn't exist
+    if "trademark_documents" not in insp.get_table_names():
+        TrademarkDocument.__table__.create(engine)
+
+
+def save_scraped_document_binary(application_number: str, filename: str, doc_name: str, pdf_data: bytes) -> None:
+    """Stores the authentic scraped PDF binary into persistent database storage."""
+    if not pdf_data or len(pdf_data) < 50:
+        return
+    app_no_str = str(application_number).strip()
+    clean_fname = str(filename).strip()
+    with SessionLocal.begin() as session:
+        existing = session.scalar(
+            select(TrademarkDocument).where(
+                TrademarkDocument.application_number == app_no_str,
+                TrademarkDocument.filename == clean_fname
+            )
+        )
+        if existing:
+            existing.pdf_data = pdf_data
+            existing.file_size = len(pdf_data)
+            existing.doc_name = str(doc_name).strip()
+            existing.created_at = datetime.now(timezone.utc)
+        else:
+            doc = TrademarkDocument(
+                application_number=app_no_str,
+                filename=clean_fname,
+                doc_name=str(doc_name).strip(),
+                pdf_data=pdf_data,
+                file_size=len(pdf_data),
+            )
+            session.add(doc)
+
+
+def get_scraped_document_binary(application_number: str, filename_query: str) -> tuple[str, bytes] | None:
+    """Returns (filename, pdf_bytes) for the requested scraped PDF from database storage."""
+    app_no_str = str(application_number).strip()
+    with SessionLocal() as session:
+        docs = session.scalars(
+            select(TrademarkDocument).where(TrademarkDocument.application_number == app_no_str)
+        ).all()
+        if not docs:
+            return None
+
+        def _norm_str(s):
+            import re
+            return re.sub(r'[^a-zA-Z0-9]', '', str(s)).lower().replace('pdf', '')
+
+        target_norm = _norm_str(filename_query)
+        for d in docs:
+            if d.filename == filename_query or _norm_str(d.filename) == target_norm or (target_norm and target_norm in _norm_str(d.filename)):
+                return (d.filename, d.pdf_data)
+            if d.doc_name and (_norm_str(d.doc_name) == target_norm or target_norm in _norm_str(d.doc_name)):
+                return (d.filename, d.pdf_data)
+
+        # If index matching
+        import re
+        m = re.search(r"(\d+)", filename_query)
+        if m:
+            idx = int(m.group(1)) - 1
+            if 0 <= idx < len(docs):
+                return (docs[idx].filename, docs[idx].pdf_data)
+
+        if len(docs) == 1:
+            return (docs[0].filename, docs[0].pdf_data)
+
+    return None
+
+
+def get_all_scraped_documents_for_app(application_number: str) -> list[tuple[str, bytes]]:
+    """Returns all stored scraped documents for an application as [(filename, pdf_bytes), ...]."""
+    app_no_str = str(application_number).strip()
+    with SessionLocal() as session:
+        docs = session.scalars(
+            select(TrademarkDocument).where(TrademarkDocument.application_number == app_no_str)
+        ).all()
+        return [(d.filename, d.pdf_data) for d in docs if d.pdf_data]
 
 
 def _seed_env_users() -> None:

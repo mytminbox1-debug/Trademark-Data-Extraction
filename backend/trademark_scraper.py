@@ -541,6 +541,17 @@ class TrademarkScraper:
             mb_size = downloaded_bytes / (1024 * 1024)
             size_str = f"{mb_size:.1f} MB" if mb_size >= 1.0 else f"{downloaded_bytes / 1024:.0f} KB"
             self._log(f"[SUCCESS] 🟢 Downloaded: '{clean_filename}' ({size_str})", app_no)
+
+            # Persist to database so Render restart never loses this original PDF
+            try:
+                with open(file_path, "rb") as fp_db:
+                    pdf_blob = fp_db.read()
+                    if len(pdf_blob) > 100:
+                        from backend.database import save_scraped_document_binary
+                        save_scraped_document_binary(app_no, clean_filename, doc_name, pdf_blob)
+            except Exception as dbe:
+                self._log(f"[WARNING] 🟡 Failed to persist PDF to database: {dbe}", app_no)
+
             return {
                 "FileName": doc_name,
                 "Timestamp": doc_date,
