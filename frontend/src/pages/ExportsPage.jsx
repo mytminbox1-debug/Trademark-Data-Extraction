@@ -365,24 +365,16 @@ export default function ExportsPage({
                               </span>
                             </td>
 
-                            <td className="text-right whitespace-nowrap space-x-2">
+                            <td className="text-right whitespace-nowrap">
                               <a
                                 href={doc.downloadUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="btn-secondary !text-xs !py-1 !px-2.5 font-bold text-indigo-600 hover:bg-indigo-50 border-indigo-200 inline-flex items-center space-x-1.5 shadow-2xs hover:scale-105 active:scale-95 transition-all"
-                                title="View PDF in browser"
+                                className="btn-secondary !text-xs !py-1 !px-3 font-bold text-indigo-600 hover:bg-indigo-50 border-indigo-200 inline-flex items-center space-x-1.5 shadow-2xs hover:scale-105 active:scale-95 transition-all"
+                                title="View official PDF document"
                               >
                                 <EyeIcon className="w-4 h-4" />
                                 <span>View</span>
-                              </a>
-
-                              <a
-                                href={`/api/download/pdf-zip/${doc.appNo}`}
-                                className="btn-secondary !text-xs !py-1 !px-2.5 font-bold text-slate-600 hover:bg-slate-100 border-slate-200 inline-flex items-center space-x-1 shadow-2xs hover:scale-105 active:scale-95 transition-all"
-                                title={`Download all PDFs for Application #${doc.appNo}`}
-                              >
-                                <span>App ZIP</span>
                               </a>
                             </td>
                           </tr>
@@ -458,26 +450,17 @@ export default function ExportsPage({
                         </div>
                       </div>
 
-                      {/* Card Action Buttons */}
-                      <div className="flex items-center space-x-2 pt-2 border-t border-slate-100">
+                      {/* Card Action Button */}
+                      <div className="pt-2 border-t border-slate-100">
                         <a
                           href={doc.downloadUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="flex-1 btn-secondary !text-xs !py-1.5 !px-2.5 font-bold text-indigo-600 hover:bg-indigo-50 border-indigo-200 inline-flex items-center justify-center space-x-1.5 shadow-2xs hover:scale-102 active:scale-95 transition-all"
+                          className="w-full btn-secondary !text-xs !py-1.5 !px-2.5 font-bold text-indigo-600 hover:bg-indigo-50 border-indigo-200 inline-flex items-center justify-center space-x-1.5 shadow-2xs hover:scale-102 active:scale-95 transition-all"
                           title="View PDF Document"
                         >
                           <EyeIcon className="w-4 h-4" />
-                          <span>View PDF</span>
-                        </a>
-
-                        <a
-                          href={`/api/download/pdf-zip/${doc.appNo}`}
-                          className="btn-secondary !text-xs !py-1.5 !px-2.5 font-bold text-slate-700 hover:bg-slate-100 border-slate-200 inline-flex items-center justify-center space-x-1 shadow-2xs hover:scale-102 active:scale-95 transition-all"
-                          title={`Download all PDFs for #${doc.appNo}`}
-                        >
-                          <PdfIcon className="w-3.5 h-3.5 text-rose-500" />
-                          <span>ZIP</span>
+                          <span>View Document</span>
                         </a>
                       </div>
                     </div>

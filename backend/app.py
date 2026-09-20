@@ -785,32 +785,38 @@ def download_pdf(app_no, filename):
         for r in records:
             if str(r.get("Application Number", "") or r.get("application_number", "")).strip() == app_no_str:
                 doc_list = r.get("Document Info", []) or []
-                for d in doc_list:
-                    if isinstance(d, dict):
-                        d_name = d.get("FileName") or d.get("filename") or d.get("name") or ""
-                        d_url = d.get("Url") or d.get("url") or ""
-                        if d_url and (not target_norm or _norm(d_name) == target_norm or _norm(d_name) in target_norm or target_norm in _norm(d_name)):
-                            os.makedirs(doc_dir, exist_ok=True)
-                            save_name = re.sub(r'[\\/*?:"<>|]', "_", d_name) or "document"
-                            if not save_name.lower().endswith(".pdf"):
-                                save_name += ".pdf"
-                            save_path = os.path.join(doc_dir, save_name)
-                            headers = {
-                                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-                                "Accept": "application/pdf,*/*",
-                            }
-                            dl_res = requests.get(d_url, stream=True, headers=headers, verify=False, timeout=60)
-                            if dl_res.status_code == 200 and len(dl_res.content) > 500:
-                                with open(save_path, "wb") as f_out:
-                                    f_out.write(dl_res.content)
-                                from backend.database import save_scraped_document_binary
-                                save_scraped_document_binary(app_no_str, save_name, d_name, dl_res.content)
-                                return send_file(
-                                    save_path,
-                                    mimetype="application/pdf",
-                                    as_attachment=False,
-                                    download_name=save_name,
-                                )
+                if isinstance(doc_list, str):
+                    try:
+                        doc_list = json.loads(doc_list)
+                    except Exception:
+                        doc_list = []
+                if isinstance(doc_list, list):
+                    for d in doc_list:
+                        if isinstance(d, dict):
+                            d_name = d.get("FileName") or d.get("filename") or d.get("name") or ""
+                            d_url = d.get("Url") or d.get("url") or ""
+                            if d_url and (not target_norm or _norm(d_name) == target_norm or _norm(d_name) in target_norm or target_norm in _norm(d_name)):
+                                os.makedirs(doc_dir, exist_ok=True)
+                                save_name = re.sub(r'[\\/*?:"<>|]', "_", d_name) or "document"
+                                if not save_name.lower().endswith(".pdf"):
+                                    save_name += ".pdf"
+                                save_path = os.path.join(doc_dir, save_name)
+                                headers = {
+                                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+                                    "Accept": "application/pdf,*/*",
+                                }
+                                dl_res = requests.get(d_url, stream=True, headers=headers, verify=False, timeout=60)
+                                if dl_res.status_code == 200 and len(dl_res.content) > 500:
+                                    with open(save_path, "wb") as f_out:
+                                        f_out.write(dl_res.content)
+                                    from backend.database import save_scraped_document_binary
+                                    save_scraped_document_binary(app_no_str, save_name, d_name, dl_res.content)
+                                    return send_file(
+                                        save_path,
+                                        mimetype="application/pdf",
+                                        as_attachment=False,
+                                        download_name=save_name,
+                                    )
                 break
     except Exception as e:
         log_message(f"[WARNING] Live original PDF fetch failed: {e}")
