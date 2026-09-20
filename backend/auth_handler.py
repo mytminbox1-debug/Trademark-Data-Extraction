@@ -177,9 +177,18 @@ def login(session: requests.Session, username: str = "", retry_count: int = 0, m
                 log_message(f"[INFO] 🔵 [Step 3/5] Requesting OTP from IP India for {target_desc}...", username=username)
                 send_otp_time = time.time()
                 payload_send = {
-                    "Email": identifier_email,
-                    "Mobile": identifier_mobile,
+                    "Email": identifier_email or "",
+                    "Mobile": identifier_mobile or "",
                     "CaptchaAnswer": int(captcha_ans)
+                }
+
+                headers_ajax = {
+                    'User-Agent': headers['User-Agent'],
+                    'Content-Type': 'application/json; charset=UTF-8',
+                    'Accept': 'application/json, text/plain, */*',
+                    'Origin': 'https://tmrsearch.ipindia.gov.in',
+                    'Referer': f"{BASE_URL}/",
+                    'X-Requested-With': 'XMLHttpRequest',
                 }
 
                 send_timed_out = False
@@ -188,10 +197,16 @@ def login(session: requests.Session, username: str = "", retry_count: int = 0, m
                     r_send = session.post(
                         f"{BASE_URL}/Otp/SendOtp",
                         json=payload_send,
-                        headers={'Content-Type': 'application/json', 'User-Agent': headers['User-Agent']},
-                        timeout=req_timeout
+                        headers=headers_ajax,
+                        timeout=req_timeout,
+                        allow_redirects=False
                     )
-                    res_send = r_send.json()
+                    if r_send.status_code == 200:
+                        res_send = r_send.json()
+                    elif r_send.status_code == 302:
+                        log_message(f"[WARNING] 🟡 Send OTP redirected (302) for '{curr_email}'.", username=username)
+                    else:
+                        log_message(f"[WARNING] 🟡 Send OTP HTTP {r_send.status_code} for '{curr_email}': {r_send.text[:150]}", username=username)
                 except requests.exceptions.Timeout:
                     log_message(f"[WARNING] 🟡 Send OTP request timed out on IP India server ({curr_email}). Checking Gmail inbox anyway...", username=username)
                     send_timed_out = True
@@ -204,7 +219,10 @@ def login(session: requests.Session, username: str = "", retry_count: int = 0, m
 
                     # Detect cooldown period
                     sleep_sec = 0
-                    if res_send.get("waitTime") is not None and int(res_send["waitTime"]) > 0:
+                    if "daily login limit" in err_msg.lower() or "exhausted" in err_msg.lower():
+                        sleep_sec = 43200
+                        log_message(f"[WARNING] ⚠️ Account '{curr_email}' daily login limit exhausted. Cooldown set to 12h.", username=username)
+                    elif res_send.get("waitTime") is not None and int(res_send["waitTime"]) > 0:
                         sleep_sec = max(int(res_send["waitTime"]), 3)
                     else:
                         m = re.search(r"(\d+)\s*sec", err_msg, re.IGNORECASE)
@@ -233,15 +251,16 @@ def login(session: requests.Session, username: str = "", retry_count: int = 0, m
                     mobile_num = curr_mobile
                     log_message(f"[INFO] 🔵 Email OTP timeout. Triggering Mobile SMS Fallback to ({mobile_num})...", username=username)
                     try:
-                        r_cap_fb = session.get(f"{BASE_URL}/Otp/GetCaptcha", headers=headers, timeout=req_timeout)
+                        r_cap_fb = session.get(f"{BASE_URL}/Otp/GetCaptcha", headers=headers_ajax, timeout=req_timeout)
                         ans_fb = solve_math_captcha(r_cap_fb.json()["question"])
                         r_send_fb = session.post(
                             f"{BASE_URL}/Otp/SendOtp",
-                            json={"Email": None, "Mobile": mobile_num, "CaptchaAnswer": int(ans_fb)},
-                            headers={'Content-Type': 'application/json', 'User-Agent': headers['User-Agent']},
-                            timeout=req_timeout
+                            json={"Email": "", "Mobile": mobile_num, "CaptchaAnswer": int(ans_fb)},
+                            headers=headers_ajax,
+                            timeout=req_timeout,
+                            allow_redirects=False
                         )
-                        if r_send_fb.json().get("success"):
+                        if r_send_fb.status_code == 200 and r_send_fb.json().get("success"):
                             identifier_email = None
                             identifier_mobile = mobile_num
                             target_desc = f"Mobile SMS ({mobile_num})"
@@ -258,9 +277,9 @@ def login(session: requests.Session, username: str = "", retry_count: int = 0, m
 
                 log_message(f"[INFO] 🔵 [Step 5/5] Verifying OTP Code: '{otp}'...", username=username)
                 payload_verify = {
-                    "Email": identifier_email,
-                    "Mobile": identifier_mobile,
-                    "OtpCode": otp
+                    "Email": identifier_email or "",
+                    "Mobile": identifier_mobile or "",
+                    "OtpCode": str(otp).strip()
                 }
 
                 verified = False
@@ -270,15 +289,21 @@ def login(session: requests.Session, username: str = "", retry_count: int = 0, m
                     r_verify = session.post(
                         f"{BASE_URL}/Otp/VerifyOtp",
                         json=payload_verify,
-                        headers={'Content-Type': 'application/json', 'User-Agent': headers['User-Agent']},
-                        timeout=req_timeout
+                        headers=headers_ajax,
+                        timeout=req_timeout,
+                        allow_redirects=False
                     )
-                    res_verify = r_verify.json()
-                    if res_verify.get("success"):
-                        verified = True
-                        tab_token = res_verify.get("tabToken", "")
+                    if r_verify.status_code == 200:
+                        res_verify = r_verify.json()
+                        if res_verify.get("success"):
+                            verified = True
+                            tab_token = res_verify.get("tabToken", "")
+                        else:
+                            log_message(f"[ERROR] 🔴 OTP Verification Failed for '{curr_email}': {res_verify.get('message')}", username=username)
+                            mark_auth_config_cooldown(curr_email, 45)
+                            continue
                     else:
-                        log_message(f"[ERROR] 🔴 OTP Verification Failed for '{curr_email}': {res_verify.get('message')}", username=username)
+                        log_message(f"[ERROR] 🔴 Verify OTP HTTP {r_verify.status_code} for '{curr_email}'", username=username)
                         mark_auth_config_cooldown(curr_email, 45)
                         continue
                 except requests.exceptions.Timeout:
