@@ -1,7 +1,17 @@
 import React, { useState, useEffect } from 'react'
+import {
+  AdminIcon,
+  UserIcon,
+  ShieldCheckIcon,
+  RefreshIcon,
+  SearchIcon,
+  CheckIcon,
+  CloseIcon,
+  TrashIcon,
+} from './components/Icons'
 
 export default function AdminDashboard({ currentUser, onBack }) {
-  const [activeTab, setActiveTab] = useState('users') // 'users' | 'otp' | 'analytics'
+  const [activeTab, setActiveTab] = useState('users') // 'users' | 'otp' | 'stats'
   const [stats, setStats] = useState(null)
   const [users, setUsers] = useState([])
   const [authConfigs, setAuthConfigs] = useState([])
@@ -9,18 +19,18 @@ export default function AdminDashboard({ currentUser, onBack }) {
   const [actionMsg, setActionMsg] = useState({ text: '', type: '' })
   const [userSearchQuery, setUserSearchQuery] = useState('')
 
-  // Modal States
+  // Modals
   const [showAddUser, setShowAddUser] = useState(false)
   const [editUser, setEditUser] = useState(null)
 
-  // Add User Form State
+  // Add User Form
   const [newUsername, setNewUsername] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [newFullName, setNewFullName] = useState('')
   const [newQuota, setNewQuota] = useState(100)
   const [newIsAdmin, setNewIsAdmin] = useState(false)
 
-  // Edit User Form State
+  // Edit User Form
   const [editFullName, setEditFullName] = useState('')
   const [editQuota, setEditQuota] = useState(100)
   const [editResetUsage, setEditResetUsage] = useState(true)
@@ -28,7 +38,7 @@ export default function AdminDashboard({ currentUser, onBack }) {
   const [editIsAdmin, setEditIsAdmin] = useState(false)
   const [editPassword, setEditPassword] = useState('')
 
-  // Multi-Account OTP Pool Form State
+  // OTP Pool Form
   const [newOtpEmail, setNewOtpEmail] = useState('')
   const [newOtpPassword, setNewOtpPassword] = useState('')
   const [newOtpMobile, setNewOtpMobile] = useState('')
@@ -36,13 +46,12 @@ export default function AdminDashboard({ currentUser, onBack }) {
   const [newTestResult, setNewTestResult] = useState(null)
   const [addingOtp, setAddingOtp] = useState(false)
   const [testingAccountId, setTestingAccountId] = useState(null)
-  const [accountTestResults, setAccountTestResults] = useState({})
 
   useEffect(() => {
     loadAllAdminData()
   }, [])
 
-  // Realtime countdown ticker for live cooldown seconds
+  // Cooldown timer
   useEffect(() => {
     const timer = setInterval(() => {
       setAuthConfigs((prevConfigs) =>
@@ -59,31 +68,29 @@ export default function AdminDashboard({ currentUser, onBack }) {
 
   function showBanner(text, type = 'success') {
     setActionMsg({ text, type })
-    setTimeout(() => setActionMsg({ text: '', type: '' }), 5000)
+    setTimeout(() => setActionMsg({ text: '', type: '' }), 4000)
   }
 
   async function loadAllAdminData() {
     setLoading(true)
     try {
       const [resStats, resUsers, resAuthList] = await Promise.all([
-        fetch('/api/admin/stats').then((r) => r.json()),
-        fetch('/api/admin/users').then((r) => r.json()),
-        fetch('/api/admin/auth-configs').then((r) => r.json())
+        fetch('/api/admin/stats').then((r) => r.json()).catch(() => ({})),
+        fetch('/api/admin/users').then((r) => r.json()).catch(() => ({})),
+        fetch('/api/admin/auth-configs').then((r) => r.json()).catch(() => ({}))
       ])
 
       if (resStats.success) setStats(resStats.stats)
-      if (resUsers.success) setUsers(resUsers.users)
-      if (resAuthList.success) {
-        setAuthConfigs(resAuthList.configs || [])
-      }
+      if (resUsers.success) setUsers(resUsers.users || [])
+      if (resAuthList.success) setAuthConfigs(resAuthList.configs || [])
     } catch (err) {
-      console.error('Error loading admin data:', err)
-      showBanner('Failed to load admin dashboard data.', 'error')
+      showBanner('Failed to load admin data.', 'error')
     } finally {
       setLoading(false)
     }
   }
 
+  // Create User
   async function handleCreateUser(e) {
     e.preventDefault()
     if (!newUsername.trim() || !newPassword.trim()) {
@@ -120,6 +127,7 @@ export default function AdminDashboard({ currentUser, onBack }) {
     }
   }
 
+  // Open Edit User
   function openEditModal(user) {
     setEditUser(user)
     setEditFullName(user.full_name || '')
@@ -130,6 +138,7 @@ export default function AdminDashboard({ currentUser, onBack }) {
     setEditPassword('')
   }
 
+  // Update User
   async function handleUpdateUser(e) {
     e.preventDefault()
     if (!editUser) return
@@ -152,7 +161,7 @@ export default function AdminDashboard({ currentUser, onBack }) {
         return showBanner(data.message || 'Failed to update user.', 'error')
       }
 
-      showBanner(`User '${editUser.username}' updated successfully!`, 'success')
+      showBanner(`User '${editUser.username}' updated!`, 'success')
       setEditUser(null)
       loadAllAdminData()
     } catch (err) {
@@ -160,27 +169,9 @@ export default function AdminDashboard({ currentUser, onBack }) {
     }
   }
 
-  async function handleResetUserQuota(user) {
-    if (!window.confirm(`Reset active scraping usage count to 0 for user '${user.username}'?`)) {
-      return
-    }
-    try {
-      const res = await fetch(`/api/admin/users/${user.id}/reset-quota`, { method: 'POST' })
-      const data = await res.json()
-      if (!res.ok || !data.success) {
-        return showBanner(data.message || 'Failed to reset quota.', 'error')
-      }
-      showBanner(`Active quota usage successfully reset to 0 for '@${user.username}'!`, 'success')
-      loadAllAdminData()
-    } catch (err) {
-      showBanner(`Error: ${err.message}`, 'error')
-    }
-  }
-
+  // Delete User
   async function handleDeleteUser(user) {
-    if (!window.confirm(`Are you sure you want to permanently delete user '${user.username}' and all their records?`)) {
-      return
-    }
+    if (!window.confirm(`Delete user '${user.username}'? All their data will be permanently removed.`)) return
 
     try {
       const res = await fetch(`/api/admin/users/${user.id}`, { method: 'DELETE' })
@@ -188,17 +179,17 @@ export default function AdminDashboard({ currentUser, onBack }) {
       if (!res.ok || !data.success) {
         return showBanner(data.message || 'Failed to delete user.', 'error')
       }
-
-      showBanner(`User '${user.username}' deleted successfully.`, 'success')
+      showBanner(`User '${user.username}' deleted.`, 'success')
       loadAllAdminData()
     } catch (err) {
       showBanner(`Error: ${err.message}`, 'error')
     }
   }
 
-  async function handleTestNewAccount() {
+  // Test New OTP Account
+  async function handleTestNewOtp() {
     if (!newOtpEmail.trim() || !newOtpPassword.trim()) {
-      return showBanner('Please enter Gmail address and 16-character App Password to test.', 'error')
+      return showBanner('Please enter Gmail address and App Password to test.', 'error')
     }
     setTestingNewOtp(true)
     setNewTestResult(null)
@@ -215,15 +206,16 @@ export default function AdminDashboard({ currentUser, onBack }) {
       const data = await res.json()
       setNewTestResult({
         success: data.success,
-        message: data.message || (data.success ? 'Connection verified successfully!' : 'Connection test failed.')
+        message: data.message || (data.success ? 'Connection verified!' : 'Connection test failed.')
       })
     } catch (err) {
-      setNewTestResult({ success: false, message: `Test error: ${err.message}` })
+      setNewTestResult({ success: false, message: `Error: ${err.message}` })
     } finally {
       setTestingNewOtp(false)
     }
   }
 
+  // Add Account to Pool
   async function handleAddAccountToPool(e) {
     e.preventDefault()
     if (!newOtpEmail.trim() || !newOtpPassword.trim()) {
@@ -243,7 +235,7 @@ export default function AdminDashboard({ currentUser, onBack }) {
       })
       const data = await res.json()
       if (!res.ok || !data.success) {
-        return showBanner(data.message || 'Failed to add account to pool.', 'error')
+        return showBanner(data.message || 'Failed to add account.', 'error')
       }
 
       showBanner(data.message || `Account '${newOtpEmail}' added to pool!`, 'success')
@@ -259,6 +251,7 @@ export default function AdminDashboard({ currentUser, onBack }) {
     }
   }
 
+  // Toggle Account Active
   async function handleToggleAccount(config) {
     if (!config.id) return
     try {
@@ -271,18 +264,17 @@ export default function AdminDashboard({ currentUser, onBack }) {
       if (!res.ok || !data.success) {
         return showBanner(data.message || 'Failed to toggle account.', 'error')
       }
-      showBanner(`Account '${config.email}' ${!config.is_active ? 'activated' : 'disabled'}.`, 'success')
+      showBanner(`Account '${config.email}' updated.`, 'success')
       loadAllAdminData()
     } catch (err) {
       showBanner(`Error: ${err.message}`, 'error')
     }
   }
 
+  // Delete Account
   async function handleDeleteAccount(config) {
     if (!config.id) return
-    if (!window.confirm(`Are you sure you want to remove account '${config.email}' from the OTP pool?`)) {
-      return
-    }
+    if (!window.confirm(`Remove '${config.email}' from OTP pool?`)) return
     try {
       const res = await fetch(`/api/admin/auth-configs/${config.id}`, { method: 'DELETE' })
       const data = await res.json()
@@ -296,6 +288,7 @@ export default function AdminDashboard({ currentUser, onBack }) {
     }
   }
 
+  // Test Account in Pool
   async function handleTestAccount(config) {
     setTestingAccountId(config.id)
     try {
@@ -305,767 +298,531 @@ export default function AdminDashboard({ currentUser, onBack }) {
         body: JSON.stringify({ email: config.email })
       })
       const data = await res.json()
-      setAccountTestResults((prev) => ({
-        ...prev,
-        [config.id]: { success: data.success, message: data.message }
-      }))
       showBanner(data.success ? `IMAP Connection verified for '${config.email}'!` : `Connection failed: ${data.message}`, data.success ? 'success' : 'error')
     } catch (err) {
-      setAccountTestResults((prev) => ({
-        ...prev,
-        [config.id]: { success: false, message: err.message }
-      }))
-      showBanner(`Test error for ${config.email}: ${err.message}`, 'error')
+      showBanner(`Test error: ${err.message}`, 'error')
     } finally {
       setTestingAccountId(null)
     }
   }
 
+  // Filter users by search
   const filteredUsers = users.filter((u) => {
-    if (!userSearchQuery.trim()) return true
+    if (!userSearchQuery) return true
     const q = userSearchQuery.toLowerCase()
-    return u.username.toLowerCase().includes(q) || (u.full_name || '').toLowerCase().includes(q)
+    return (
+      (u.username || '').toLowerCase().includes(q) ||
+      (u.full_name || '').toLowerCase().includes(q)
+    )
   })
 
-  const readyPoolCount = authConfigs.filter((c) => c.is_active && (!c.cooldown_remaining_sec || c.cooldown_remaining_sec === 0)).length
-  const coolingPoolCount = authConfigs.filter((c) => c.is_active && c.cooldown_remaining_sec > 0).length
-
   return (
-    <div className="admin-portal">
-      {/* Top Header Navigation */}
-      <header className="admin-topbar">
-        <div className="admin-brand">
-          <div className="admin-shield-icon-wrap">
-            <span className="admin-shield-icon">🛡️</span>
-            <span className="shield-glow" />
+    <div className="page-container space-y-6">
+      {/* Header */}
+      <div className="page-header-row">
+        <div>
+          <div className="flex items-center space-x-2">
+            <h1 className="page-title">Admin Console</h1>
+            <span className="badge badge-warning text-xs font-bold">Admin Privileges</span>
           </div>
-          <div>
-            <div className="brand-title-wrap">
-              <h1>Admin Mission Control</h1>
-              <span className="admin-role-badge">Super Admin</span>
-            </div>
-            <p>User Quotas, Multi-Account OTP Rotation &amp; Extraction Analytics</p>
-          </div>
+          <p className="page-subtitle">
+            Manage user accounts, quota allocations, Gmail OTP authentication pool, and system telemetry.
+          </p>
         </div>
 
-        <div className="admin-top-actions">
-          <button className="admin-btn-refresh" onClick={loadAllAdminData} title="Sync database states">
-            <span className="btn-icon">↻</span>
-            <span>Sync DB</span>
-          </button>
-          <button className="admin-btn-back" onClick={onBack}>
-            <span>← Exit to Scraper</span>
-          </button>
-        </div>
-      </header>
-
-      {/* Global Alert Notification */}
-      {actionMsg.text && (
-        <div className={`admin-alert ${actionMsg.type === 'error' ? 'error' : 'success'}`}>
-          <span className="alert-icon">{actionMsg.type === 'error' ? '⚠️' : '✓'}</span>
-          <span>{actionMsg.text}</span>
-        </div>
-      )}
-
-      {/* Modern High-Impact KPI Overview Cards */}
-      <section className="admin-stats-grid">
-        <div className="admin-stat-card card-indigo">
-          <div className="stat-card-inner">
-            <div className="stat-content">
-              <span className="stat-label">Registered Users</span>
-              <strong className="stat-val">{stats?.total_users ?? users.length}</strong>
-              <div className="stat-sub-info">
-                <span className="badge-sub positive">● {stats?.active_users ?? users.filter((u) => u.is_active).length} Active</span>
-                <span className="sub-text">Total accounts</span>
-              </div>
-            </div>
-            <div className="stat-icon-wrap">
-              <span className="stat-icon">👥</span>
-            </div>
-          </div>
-          <div className="card-bottom-bar indigo" />
-        </div>
-
-        <div className="admin-stat-card card-emerald">
-          <div className="stat-card-inner">
-            <div className="stat-content">
-              <span className="stat-label">Total Extractions</span>
-              <strong className="stat-val">{stats?.total_scraped ?? 0}</strong>
-              <div className="stat-sub-info">
-                <span className="badge-sub positive">✓ Live Database</span>
-                <span className="sub-text">Processed records</span>
-              </div>
-            </div>
-            <div className="stat-icon-wrap">
-              <span className="stat-icon">📈</span>
-            </div>
-          </div>
-          <div className="card-bottom-bar emerald" />
-        </div>
-
-        <div className="admin-stat-card card-amber">
-          <div className="stat-card-inner">
-            <div className="stat-content">
-              <span className="stat-label">Queue In-Flight</span>
-              <strong className="stat-val">{stats?.total_queued ?? 0}</strong>
-              <div className="stat-sub-info">
-                <span className="badge-sub warning">⏳ Pending</span>
-                <span className="sub-text">Across all users</span>
-              </div>
-            </div>
-            <div className="stat-icon-wrap">
-              <span className="stat-icon">⚡</span>
-            </div>
-          </div>
-          <div className="card-bottom-bar amber" />
-        </div>
-
-        <div className="admin-stat-card card-cyan">
-          <div className="stat-card-inner">
-            <div className="stat-content">
-              <span className="stat-label">Gmail OTP Pool</span>
-              <strong className="stat-val">{readyPoolCount} / {authConfigs.length} Ready</strong>
-              <div className="stat-sub-info">
-                <span className="badge-sub cyan">⚡ 0s Auto-Failover</span>
-                <span className="sub-text">{coolingPoolCount > 0 ? `${coolingPoolCount} cooling` : 'All ready'}</span>
-              </div>
-            </div>
-            <div className="stat-icon-wrap">
-              <span className="stat-icon">📬</span>
-            </div>
-          </div>
-          <div className="card-bottom-bar cyan" />
-        </div>
-      </section>
-
-      {/* Segmented Tab Navigation Switcher */}
-      <div className="admin-tabs-nav-wrap">
-        <div className="admin-tabs">
+        <div className="flex items-center space-x-2.5">
           <button
-            className={`tab-btn ${activeTab === 'users' ? 'active' : ''}`}
-            onClick={() => setActiveTab('users')}
+            onClick={loadAllAdminData}
+            disabled={loading}
+            className="btn-secondary text-xs flex items-center space-x-1.5"
+            title="Refresh database data"
           >
-            <span className="tab-icon">👥</span>
-            <span>User Management &amp; Quotas</span>
-            <span className="tab-count-pill">{users.length}</span>
+            <RefreshIcon className={`w-4 h-4 ${loading ? 'spin-anim' : ''}`} />
+            <span>Sync Data</span>
           </button>
-          <button
-            className={`tab-btn ${activeTab === 'otp' ? 'active' : ''}`}
-            onClick={() => setActiveTab('otp')}
-          >
-            <span className="tab-icon">🔐</span>
-            <span>Gmail OTP Multi-Account Pool</span>
-            <span className="tab-count-pill pulse-ready">{readyPoolCount} Ready</span>
-          </button>
-          <button
-            className={`tab-btn ${activeTab === 'analytics' ? 'active' : ''}`}
-            onClick={() => setActiveTab('analytics')}
-          >
-            <span className="tab-icon">📊</span>
-            <span>Request Analytics</span>
+
+          <button onClick={onBack} className="btn-secondary text-xs font-bold">
+            ← Exit to Dashboard
           </button>
         </div>
       </div>
 
-      {/* TAB 1: USER MANAGEMENT & LIMITS */}
+      {/* Alert Banner */}
+      {actionMsg.text && (
+        <div
+          className={`p-3 rounded-xl text-xs font-semibold flex items-center space-x-2 ${
+            actionMsg.type === 'error'
+              ? 'bg-rose-50 text-rose-700 border border-rose-200'
+              : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+          }`}
+        >
+          <span>{actionMsg.type === 'error' ? '⚠️' : '✓'}</span>
+          <span>{actionMsg.text}</span>
+        </div>
+      )}
+
+      {/* KPI Stats Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="p-4 bg-white rounded-2xl border border-slate-200 shadow-xs">
+          <span className="text-[11px] font-bold text-slate-500 uppercase">Registered Users</span>
+          <p className="text-2xl font-extrabold text-slate-900 mt-1">{stats?.total_users ?? users.length}</p>
+          <span className="text-xs font-bold text-emerald-600 mt-1 block">
+            ● {stats?.active_users ?? users.filter((u) => u.is_active).length} Active Accounts
+          </span>
+        </div>
+
+        <div className="p-4 bg-white rounded-2xl border border-slate-200 shadow-xs">
+          <span className="text-[11px] font-bold text-slate-500 uppercase">Total Extractions</span>
+          <p className="text-2xl font-extrabold text-indigo-600 mt-1">{stats?.total_scraped ?? 0}</p>
+          <span className="text-xs text-slate-500 mt-1 block">Processed records in DB</span>
+        </div>
+
+        <div className="p-4 bg-white rounded-2xl border border-slate-200 shadow-xs">
+          <span className="text-[11px] font-bold text-slate-500 uppercase">Queue In-Flight</span>
+          <p className="text-2xl font-extrabold text-amber-600 mt-1">{stats?.total_queued ?? 0}</p>
+          <span className="text-xs text-slate-500 mt-1 block">Pending across all users</span>
+        </div>
+
+        <div className="p-4 bg-white rounded-2xl border border-slate-200 shadow-xs">
+          <span className="text-[11px] font-bold text-slate-500 uppercase">Gmail OTP Pool</span>
+          <p className="text-2xl font-extrabold text-emerald-600 mt-1">
+            {authConfigs.filter((c) => c.is_active && (c.cooldown_remaining_sec || 0) === 0).length} / {authConfigs.length} Ready
+          </p>
+          <span className="text-xs text-slate-500 mt-1 block">Auto-rotating accounts</span>
+        </div>
+      </div>
+
+      {/* Tabs Switcher */}
+      <div className="flex items-center space-x-2 border-b border-slate-200 pb-2">
+        <button
+          onClick={() => setActiveTab('users')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+            activeTab === 'users'
+              ? 'bg-indigo-600 text-white shadow-xs'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          User Accounts &amp; Quotas ({users.length})
+        </button>
+
+        <button
+          onClick={() => setActiveTab('otp')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+            activeTab === 'otp'
+              ? 'bg-indigo-600 text-white shadow-xs'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          Gmail OTP Pool ({authConfigs.length})
+        </button>
+      </div>
+
+      {/* ================= TAB 1: USER MANAGEMENT ================= */}
       {activeTab === 'users' && (
-        <div className="admin-tab-content">
-          <div className="tab-header">
-            <div>
-              <h2>User Quotas &amp; Access Controls</h2>
-              <p>Allocate custom scraping allowances for each team member. Unlimited users have zero quotas.</p>
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="relative w-full sm:w-72">
+              <SearchIcon className="absolute left-3 top-2.5 w-4 h-4 text-slate-400" />
+              <input
+                type="text"
+                value={userSearchQuery}
+                onChange={(e) => setUserSearchQuery(e.target.value)}
+                placeholder="Search users..."
+                className="input-field !pl-9 w-full text-xs"
+              />
             </div>
-            <div className="header-actions">
-              <div className="table-search-box">
-                <span className="search-icon">🔍</span>
-                <input
-                  type="text"
-                  placeholder="Search users..."
-                  value={userSearchQuery}
-                  onChange={(e) => setUserSearchQuery(e.target.value)}
-                />
-                {userSearchQuery && (
-                  <button className="search-clear-btn" onClick={() => setUserSearchQuery('')}>✕</button>
-                )}
-              </div>
-              <button className="btn-add-user" onClick={() => setShowAddUser(true)}>
-                <span>+ Create User</span>
-              </button>
-            </div>
+
+            <button onClick={() => setShowAddUser(true)} className="btn-primary text-xs">
+              + Create User Account
+            </button>
           </div>
 
-          <div className="admin-table-wrap">
-            <table className="admin-table">
-              <thead>
-                <tr>
-                  <th>User Profile</th>
-                  <th>Role</th>
-                  <th>Scraping Quota Limit</th>
-                  <th>Current Utilization</th>
-                  <th>Status</th>
-                  <th>Last Activity</th>
-                  <th style={{ textAlign: 'center' }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredUsers.length === 0 ? (
+          <div className="card !p-0 overflow-hidden border border-slate-200">
+            <div className="table-responsive">
+              <table className="data-table">
+                <thead>
                   <tr>
-                    <td colSpan={7} className="table-empty-row">
-                      No users found matching "{userSearchQuery}".
-                    </td>
+                    <th>User</th>
+                    <th>Role</th>
+                    <th>Scrape Quota Limit</th>
+                    <th>Current Usage</th>
+                    <th>Status</th>
+                    <th className="text-right">Actions</th>
                   </tr>
-                ) : (
-                  filteredUsers.map((user) => {
-                    const isUnlimited = user.is_admin || user.scrape_limit === 0
-                    const used = user.used_quota !== undefined ? user.used_quota : (user.total_scraped || 0)
-                    const totalLifetime = user.total_scraped || 0
-                    const limit = user.scrape_limit || 0
-                    const pct = isUnlimited ? 0 : Math.min(100, Math.round((used / limit) * 100))
-
-                    return (
-                      <tr key={user.id} className={!user.is_active ? 'user-disabled' : ''}>
-                        <td>
-                          <div className="user-cell">
-                            <span className={`user-avatar-small avatar-color-${(user.username.charCodeAt(0) % 5) + 1}`}>
-                              {(user.full_name || user.username)[0].toUpperCase()}
-                            </span>
-                            <div className="user-cell-meta">
-                              <strong>{user.full_name || user.username}</strong>
-                              <small>@{user.username}</small>
-                            </div>
-                          </div>
-                        </td>
-                        <td>
-                          <span className={`role-badge ${user.is_admin ? 'admin' : 'user'}`}>
-                            {user.is_admin ? '👑 Administrator' : '👤 Standard User'}
-                          </span>
-                        </td>
-                        <td>
-                          {isUnlimited ? (
-                            <span className="quota-unlimited">♾️ Unlimited</span>
-                          ) : (
-                            <div className="quota-bar-wrap">
-                              <div className="quota-text">
-                                <b>{used}</b> / {limit} records
-                                <span className="quota-pct-badge">{pct}%</span>
-                              </div>
-                              <div className="quota-track">
-                                <div
-                                  className={`quota-fill ${pct >= 90 ? 'danger' : pct >= 70 ? 'warn' : 'good'}`}
-                                  style={{ width: `${pct}%` }}
-                                />
-                              </div>
-                            </div>
-                          )}
-                        </td>
-                        <td>
-                          <div className="hit-count-wrap">
-                            <span className="hit-count">
-                              <strong>{used}</strong> / {isUnlimited ? '∞' : limit} active
-                            </span>
-                            <small className="lifetime-count">{totalLifetime} lifetime records</small>
-                            {user.pending_queue > 0 && <span className="pending-pill">{user.pending_queue} queued</span>}
-                          </div>
-                        </td>
-                        <td>
-                          <span className={`status-badge ${user.is_active ? 'active' : 'disabled'}`}>
-                            <span className="dot-led" />
-                            {user.is_active ? 'Active' : 'Disabled'}
-                          </span>
-                        </td>
-                        <td>
-                          <span className="last-login-text">
-                            {user.last_login ? new Date(user.last_login).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : 'Never'}
-                          </span>
-                        </td>
-                        <td style={{ textAlign: 'center' }}>
-                          <div className="user-actions">
-                            <button
-                              className="btn-edit-user"
-                              onClick={() => openEditModal(user)}
-                              title="Edit User & Quota Limit"
-                            >
-                              ✏️ Edit
-                            </button>
-                            <button
-                              className="btn-reset-user-quota"
-                              onClick={() => handleResetUserQuota(user)}
-                              title="Reset active usage count to 0"
-                            >
-                              ↻ Reset
-                            </button>
-                            {user.id !== currentUser?.id && (
-                              <button
-                                className="btn-delete-user"
-                                onClick={() => handleDeleteUser(user)}
-                                title="Delete User Permanently"
-                              >
-                                🗑️
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    )
-                  })
-                )}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {filteredUsers.map((u) => (
+                    <tr key={u.id}>
+                      <td>
+                        <div className="font-bold text-slate-900 text-xs">{u.full_name || u.username}</div>
+                        <div className="text-[11px] text-slate-400">@{u.username}</div>
+                      </td>
+                      <td>
+                        <span className={`badge ${u.is_admin ? 'badge-warning' : 'badge-info'} text-[10px]`}>
+                          {u.is_admin ? 'Admin' : 'Member'}
+                        </span>
+                      </td>
+                      <td className="font-semibold text-slate-700">
+                        {u.scrape_limit === 0 ? 'Unlimited (∞)' : `${u.scrape_limit} apps`}
+                      </td>
+                      <td>
+                        <span className="font-mono font-bold text-indigo-600 text-xs">
+                          {u.scraped_count || 0}
+                        </span>
+                        <span className="text-slate-400 text-[11px]"> extracted</span>
+                      </td>
+                      <td>
+                        <span className={`badge ${u.is_active ? 'badge-success' : 'badge-error'} text-[10px]`}>
+                          {u.is_active ? 'Active' : 'Disabled'}
+                        </span>
+                      </td>
+                      <td className="text-right space-x-2 whitespace-nowrap">
+                        <button
+                          onClick={() => openEditModal(u)}
+                          className="btn-secondary !text-[11px] !py-1 !px-2.5 text-indigo-600 font-bold"
+                        >
+                          Edit
+                        </button>
+                        {u.id !== currentUser.id && (
+                          <button
+                            onClick={() => handleDeleteUser(u)}
+                            className="p-1 text-slate-400 hover:text-rose-600 rounded transition-colors"
+                            title="Delete user"
+                          >
+                            <TrashIcon className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
 
-      {/* TAB 2: MULTI-ACCOUNT GMAIL OTP POOL */}
+      {/* ================= TAB 2: GMAIL OTP POOL ================= */}
       {activeTab === 'otp' && (
-        <div className="admin-tab-content">
-          <div className="tab-header">
-            <div>
-              <h2>Multi-Account Gmail OTP Pool &amp; Zero-Delay Rotation</h2>
-              <p>
-                Add multiple Gmail accounts with Google App Passwords. If IP India triggers a 90s rate limit on account A, the scraper instantly swaps to account B with <b>0-second delay</b>.
-              </p>
-            </div>
-            <button className="btn-refresh-pool" onClick={loadAllAdminData} title="Sync Pool Status">
-              ↻ Sync Pool
-            </button>
-          </div>
-
-          {/* Realtime Failover Banner */}
-          <div className="failover-explainer-banner">
-            <div className="explainer-icon-wrap">
-              <span className="explainer-icon">⚡</span>
-            </div>
-            <div className="explainer-content">
-              <h4>Zero-Cooldown Multi-Account Rotation Engine Active</h4>
-              <p>
-                IP India blocks an email for 90 seconds if a previous session terminated abruptly. With <b>2 or more accounts in this pool</b>, the background scraper automatically rotates to the next active Gmail inbox in seconds, achieving continuous 24/7 scraping without pausing.
-              </p>
-            </div>
-            <div className="pool-badge-summary">
-              <span className="pool-health-badge">🟢 {readyPoolCount} Active Inboxes Ready</span>
-            </div>
-          </div>
-
-          <div className="otp-config-layout">
-            {/* Left Box: Active Pool Accounts Table */}
-            <div className="otp-pool-table-box">
-              <div className="pool-box-header">
-                <div className="pool-title-group">
-                  <h3>Configured Gmail Inboxes</h3>
-                  <span className="pool-count-tag">{authConfigs.length} Accounts in Pool</span>
-                </div>
-              </div>
-
-              {authConfigs.length === 0 ? (
-                <div className="empty-pool-state">
-                  <span className="empty-icon">📭</span>
-                  <p>No Gmail accounts configured yet. Add your first Gmail account using the form on the right.</p>
-                </div>
-              ) : (
-                <div className="pool-table-wrap">
-                  <table className="pool-table">
-                    <thead>
-                      <tr>
-                        <th>Gmail Account</th>
-                        <th>App Password</th>
-                        <th>Live Status / Cooldown</th>
-                        <th>Last Used</th>
-                        <th>Active</th>
-                        <th style={{ textAlign: 'center' }}>Test &amp; Manage</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {authConfigs.map((cfg, idx) => {
-                        const isCooling = cfg.is_active && cfg.cooldown_remaining_sec > 0
-                        const testStatus = accountTestResults[cfg.id]
-
-                        return (
-                          <tr key={cfg.id || idx} className={!cfg.is_active ? 'row-disabled' : isCooling ? 'row-cooling' : 'row-ready'}>
-                            <td>
-                              <div className="account-email-cell">
-                                <span className="account-avatar">
-                                  {(cfg.email[0] || 'G').toUpperCase()}
-                                </span>
-                                <div>
-                                  <b className="account-email-text">{cfg.email}</b>
-                                  {cfg.mobile && <small className="account-mobile-text">📱 {cfg.mobile}</small>}
-                                  {cfg.updated_by === 'env' && <span className="badge-env">.env source</span>}
-                                </div>
-                              </div>
-                            </td>
-                            <td>
-                              <span className="masked-pass-text">{cfg.app_password_masked || '••••••••••••'}</span>
-                            </td>
-                            <td>
-                              {!cfg.is_active ? (
-                                <span className="pool-status-badge disabled">⚪ Disabled</span>
-                              ) : isCooling ? (
-                                <span className="pool-status-badge cooldown pulse">
-                                  ⏳ Cooldown ({cfg.cooldown_remaining_sec}s)
-                                </span>
-                              ) : (
-                                <span className="pool-status-badge ready">
-                                  🟢 Ready (0s)
-                                </span>
-                              )}
-                            </td>
-                            <td>
-                              <span className="last-used-time">
-                                {cfg.last_used ? new Date(cfg.last_used).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Never'}
-                              </span>
-                            </td>
-                            <td>
-                              <label className="pool-switch">
-                                <input
-                                  type="checkbox"
-                                  checked={cfg.is_active}
-                                  onChange={() => handleToggleAccount(cfg)}
-                                />
-                                <span className="switch-slider" />
-                              </label>
-                            </td>
-                            <td style={{ textAlign: 'center' }}>
-                              <div className="pool-action-btns">
-                                <button
-                                  className="btn-pool-test"
-                                  onClick={() => handleTestAccount(cfg)}
-                                  disabled={testingAccountId === cfg.id}
-                                  title="Test IMAP inbox connectivity"
-                                >
-                                  {testingAccountId === cfg.id ? 'Testing...' : '🔌 Test IMAP'}
-                                </button>
-                                {cfg.id > 0 && (
-                                  <button
-                                    className="btn-pool-delete"
-                                    onClick={() => handleDeleteAccount(cfg)}
-                                    title="Remove Account from Pool"
-                                  >
-                                    🗑️
-                                  </button>
-                                )}
-                              </div>
-                              {testStatus && (
-                                <div className={`mini-test-msg ${testStatus.success ? 'success' : 'error'}`}>
-                                  {testStatus.success ? '✓ Verified' : '✕ Failed'}
-                                </div>
-                              )}
-                            </td>
-                          </tr>
-                        )
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          {/* Add Account Form */}
+          <div className="card space-y-4">
+            <div className="card-header pb-3 border-b border-slate-100">
+              <h3 className="card-title text-sm">Add Account to Pool</h3>
+              <p className="card-desc text-[11px]">Connect Gmail for automatic OTP reading</p>
             </div>
 
-            {/* Right Box: Add New Account to Pool Form */}
-            <form className="otp-form-box" onSubmit={handleAddAccountToPool}>
-              <div className="form-box-title">
-                <span className="form-box-icon">➕</span>
-                <div>
-                  <h3>Add Gmail to Pool</h3>
-                  <small>Expands rotation pool for instant failover</small>
-                </div>
-              </div>
-
-              <div className="form-group">
-                <label>Gmail Address: *</label>
+            <form onSubmit={handleAddAccountToPool} className="space-y-3">
+              <div>
+                <label className="input-label">Gmail Address</label>
                 <input
                   type="email"
-                  placeholder="e.g. secondary_email@gmail.com"
                   value={newOtpEmail}
                   onChange={(e) => setNewOtpEmail(e.target.value)}
+                  placeholder="e.g. otp.receiver@gmail.com"
                   required
+                  className="input-field w-full text-xs"
                 />
               </div>
 
-              <div className="form-group">
-                <label>16-Character App Password: *</label>
+              <div>
+                <label className="input-label">Gmail App Password (16-char)</label>
                 <input
                   type="password"
-                  placeholder="e.g. abcd efgh ijkl mnop"
                   value={newOtpPassword}
                   onChange={(e) => setNewOtpPassword(e.target.value)}
+                  placeholder="abcd efgh ijkl mnop"
                   required
+                  className="input-field w-full text-xs font-mono"
                 />
-                <small>Generated in: Google Account &gt; Security &gt; 2-Step Verification &gt; App Passwords</small>
               </div>
 
-              <div className="form-group">
-                <label>Optional Mobile Fallback (10 digits):</label>
+              <div>
+                <label className="input-label">Mobile Number (Optional)</label>
                 <input
                   type="text"
-                  placeholder="e.g. 9876543210"
                   value={newOtpMobile}
                   onChange={(e) => setNewOtpMobile(e.target.value)}
+                  placeholder="9876543210"
+                  className="input-field w-full text-xs"
                 />
               </div>
 
               {newTestResult && (
-                <div className={`test-result-box ${newTestResult.success ? 'success' : 'error'}`}>
-                  {newTestResult.success ? '✓' : '⚠️'} {newTestResult.message}
+                <div
+                  className={`p-2.5 rounded-lg text-[11px] font-semibold ${
+                    newTestResult.success
+                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                      : 'bg-rose-50 text-rose-700 border border-rose-200'
+                  }`}
+                >
+                  {newTestResult.message}
                 </div>
               )}
 
-              <div className="otp-form-actions">
+              <div className="flex items-center space-x-2 pt-1">
                 <button
                   type="button"
-                  className="btn-test-imap"
-                  onClick={handleTestNewAccount}
-                  disabled={testingNewOtp}
+                  onClick={handleTestNewOtp}
+                  disabled={testingNewOtp || !newOtpEmail.trim() || !newOtpPassword.trim()}
+                  className="btn-secondary text-xs flex-1 text-center"
                 >
-                  {testingNewOtp ? 'Testing...' : '🔌 Test Connection First'}
+                  {testingNewOtp ? 'Testing...' : 'Test Connection'}
                 </button>
+
                 <button
                   type="submit"
-                  className="btn-save-otp"
-                  disabled={addingOtp}
+                  disabled={addingOtp || !newOtpEmail.trim() || !newOtpPassword.trim()}
+                  className="btn-primary text-xs flex-1 text-center"
                 >
-                  {addingOtp ? 'Adding...' : '➕ Add to Pool'}
+                  {addingOtp ? 'Saving...' : 'Add Account'}
                 </button>
               </div>
             </form>
           </div>
-        </div>
-      )}
 
-      {/* TAB 3: ANALYTICS & REQUEST HITS */}
-      {activeTab === 'analytics' && (
-        <div className="admin-tab-content">
-          <div className="tab-header">
-            <div>
-              <h2>Scraping Hits &amp; User Activity Analytics</h2>
-              <p>Realtime quota consumption, requests processed, and queue loads per user account.</p>
+          {/* Active Accounts List */}
+          <div className="lg:col-span-2 card space-y-4">
+            <div className="card-header pb-3 border-b border-slate-100">
+              <h3 className="card-title text-sm">Active Authentication Accounts</h3>
+              <p className="card-desc text-[11px]">Accounts in rotation for high-volume captcha &amp; OTP</p>
             </div>
-          </div>
 
-          <div className="analytics-grid">
-            {users.map((u) => {
-              const used = u.used_quota !== undefined ? u.used_quota : (u.total_scraped || 0)
-              const totalLifetime = u.total_scraped || 0
-              const limit = u.scrape_limit || 0
-              const isUnl = u.is_admin || limit === 0
-              const pct = isUnl ? 0 : Math.min(100, Math.round((used / limit) * 100))
-
-              return (
-                <div key={u.id} className="user-stat-box">
-                  <div className="user-stat-header">
-                    <div className={`user-avatar-mid avatar-color-${(u.username.charCodeAt(0) % 5) + 1}`}>
-                      {(u.full_name || u.username)[0].toUpperCase()}
-                    </div>
-                    <div className="user-stat-titles">
-                      <h3>{u.full_name || u.username}</h3>
-                      <span>@{u.username} • {u.is_admin ? '👑 Admin' : '👤 User'}</span>
-                    </div>
-                    <span className={`status-pill ${u.is_active ? 'active' : 'disabled'}`}>
-                      {u.is_active ? 'Active' : 'Disabled'}
-                    </span>
-                  </div>
-
-                  <div className="user-stat-metrics">
-                    <div className="stat-metric-item">
-                      <span>Active Quota Used</span>
-                      <b>{used} / {isUnl ? '∞' : limit}</b>
-                    </div>
-                    <div className="stat-metric-item">
-                      <span>Lifetime Records</span>
-                      <b>{totalLifetime}</b>
-                    </div>
-                    <div className="stat-metric-item">
-                      <span>Queue In Flight</span>
-                      <b style={{ color: u.pending_queue > 0 ? '#fbbf24' : '#94a3b8' }}>{u.pending_queue || 0}</b>
-                    </div>
-                  </div>
-
-                  {!isUnl && (
-                    <div className="stat-progress-bar">
-                      <div className="stat-progress-labels">
-                        <span>Quota Utilization</span>
-                        <b>{pct}% ({used}/{limit})</b>
+            <div className="space-y-2.5">
+              {authConfigs.map((cfg) => {
+                const isCooling = (cfg.cooldown_remaining_sec || 0) > 0
+                return (
+                  <div
+                    key={cfg.id || cfg.email}
+                    className="p-3 bg-slate-50 rounded-xl border border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                  >
+                    <div>
+                      <div className="flex items-center space-x-2">
+                        <span className="font-bold text-slate-900">{cfg.email}</span>
+                        <span
+                          className={`badge ${
+                            !cfg.is_active
+                              ? 'badge-error'
+                              : isCooling
+                              ? 'badge-warning'
+                              : 'badge-success'
+                          } text-[10px]`}
+                        >
+                          {!cfg.is_active ? 'Disabled' : isCooling ? `Cooldown (${cfg.cooldown_remaining_sec}s)` : 'Ready'}
+                        </span>
                       </div>
-                      <div className="stat-track">
-                        <div
-                          className={`stat-fill ${pct >= 90 ? 'danger' : pct >= 70 ? 'warn' : 'good'}`}
-                          style={{ width: `${pct}%` }}
-                        />
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        {cfg.mobile ? `Mobile: ${cfg.mobile} • ` : ''}
+                        Password: ••••••••
                       </div>
                     </div>
-                  )}
+
+                    <div className="flex items-center space-x-2 shrink-0">
+                      <button
+                        onClick={() => handleTestAccount(cfg)}
+                        disabled={testingAccountId === cfg.id}
+                        className="btn-secondary !py-1 !px-2 text-[11px]"
+                      >
+                        {testingAccountId === cfg.id ? 'Testing...' : 'Test'}
+                      </button>
+
+                      <button
+                        onClick={() => handleToggleAccount(cfg)}
+                        className="btn-secondary !py-1 !px-2 text-[11px]"
+                      >
+                        {cfg.is_active ? 'Disable' : 'Enable'}
+                      </button>
+
+                      <button
+                        onClick={() => handleDeleteAccount(cfg)}
+                        className="p-1 text-slate-400 hover:text-rose-600 rounded"
+                        title="Remove account"
+                      >
+                        <TrashIcon className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )
+              })}
+
+              {authConfigs.length === 0 && (
+                <div className="py-8 text-center text-slate-400 text-xs">
+                  No custom Gmail accounts in pool. Default system configuration is active.
                 </div>
-              )
-            })}
+              )}
+            </div>
           </div>
         </div>
       )}
 
-      {/* CREATE USER MODAL */}
+      {/* ================= MODAL: ADD USER ================= */}
       {showAddUser && (
-        <div className="modal-backdrop" onClick={() => setShowAddUser(false)}>
-          <div className="admin-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <div className="modal-title-wrap">
-                <span className="modal-icon">👤</span>
-                <h2>Create User Account</h2>
-              </div>
-              <button className="close-btn" onClick={() => setShowAddUser(false)}>✕</button>
+        <div className="selection-floating-bar !fixed !inset-x-0 !top-1/4 !bottom-auto !max-w-md !flex-col !gap-4 !p-6 shadow-2xl bg-white">
+          <div className="flex justify-between items-center w-full pb-2 border-b border-slate-100">
+            <h3 className="text-sm font-bold text-slate-900">Create New User Account</h3>
+            <button onClick={() => setShowAddUser(false)} className="text-slate-400 hover:text-slate-600">
+              <CloseIcon className="w-4 h-4" />
+            </button>
+          </div>
+
+          <form onSubmit={handleCreateUser} className="space-y-3 w-full text-xs">
+            <div>
+              <label className="input-label">Username</label>
+              <input
+                type="text"
+                value={newUsername}
+                onChange={(e) => setNewUsername(e.target.value)}
+                required
+                className="input-field w-full text-xs"
+              />
             </div>
 
-            <form onSubmit={handleCreateUser}>
-              <div className="form-group">
-                <label>Username (Login ID): *</label>
-                <input
-                  type="text"
-                  placeholder="e.g. rahul_tm"
-                  value={newUsername}
-                  onChange={(e) => setNewUsername(e.target.value)}
-                  required
-                />
-              </div>
+            <div>
+              <label className="input-label">Full Name</label>
+              <input
+                type="text"
+                value={newFullName}
+                onChange={(e) => setNewFullName(e.target.value)}
+                className="input-field w-full text-xs"
+              />
+            </div>
 
-              <div className="form-group">
-                <label>Password: *</label>
-                <input
-                  type="password"
-                  placeholder="Enter password (min 4 chars)"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  required
-                />
-              </div>
+            <div>
+              <label className="input-label">Password</label>
+              <input
+                type="password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                required
+                className="input-field w-full text-xs"
+              />
+            </div>
 
-              <div className="form-group">
-                <label>Full Name:</label>
-                <input
-                  type="text"
-                  placeholder="e.g. Rahul Sharma"
-                  value={newFullName}
-                  onChange={(e) => setNewFullName(e.target.value)}
-                />
-              </div>
+            <div>
+              <label className="input-label">Scrape Quota Limit (0 = Unlimited)</label>
+              <input
+                type="number"
+                value={newQuota}
+                onChange={(e) => setNewQuota(e.target.value)}
+                min="0"
+                className="input-field w-full text-xs"
+              />
+            </div>
 
-              <div className="form-group">
-                <label>Scraping Quota Limit (Records):</label>
-                <input
-                  type="number"
-                  min="0"
-                  placeholder="100 (Enter 0 for Unlimited)"
-                  value={newQuota}
-                  onChange={(e) => setNewQuota(e.target.value)}
-                />
-                <small>Set to 0 for unlimited scraping capacity.</small>
-              </div>
+            <label className="flex items-center space-x-2 cursor-pointer pt-1">
+              <input
+                type="checkbox"
+                checked={newIsAdmin}
+                onChange={(e) => setNewIsAdmin(e.target.checked)}
+                className="rounded border-slate-300 text-indigo-600 focus:ring-0"
+              />
+              <span className="font-bold text-slate-700">Grant Administrator Role</span>
+            </label>
 
-              <div className="form-group-checkbox custom-chk">
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={newIsAdmin}
-                    onChange={(e) => setNewIsAdmin(e.target.checked)}
-                  />
-                  <span>Grant Administrator Privileges</span>
-                </label>
-              </div>
-
-              <div className="modal-actions">
-                <button type="button" className="btn-cancel" onClick={() => setShowAddUser(false)}>
-                  Cancel
-                </button>
-                <button type="submit" className="btn-submit">
-                  Create User
-                </button>
-              </div>
-            </form>
-          </div>
+            <div className="flex items-center justify-end space-x-2 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setShowAddUser(false)}
+                className="btn-secondary !text-xs"
+              >
+                Cancel
+              </button>
+              <button type="submit" className="btn-primary !text-xs">
+                Create User
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
-      {/* EDIT USER MODAL */}
+      {/* ================= MODAL: EDIT USER ================= */}
       {editUser && (
-        <div className="modal-backdrop" onClick={() => setEditUser(null)}>
-          <div className="admin-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <div className="modal-title-wrap">
-                <span className="modal-icon">✏️</span>
-                <h2>Edit User: @{editUser.username}</h2>
-              </div>
-              <button className="close-btn" onClick={() => setEditUser(null)}>✕</button>
+        <div className="selection-floating-bar !fixed !inset-x-0 !top-1/4 !bottom-auto !max-w-md !flex-col !gap-4 !p-6 shadow-2xl bg-white">
+          <div className="flex justify-between items-center w-full pb-2 border-b border-slate-100">
+            <h3 className="text-sm font-bold text-slate-900">Edit User: @{editUser.username}</h3>
+            <button onClick={() => setEditUser(null)} className="text-slate-400 hover:text-slate-600">
+              <CloseIcon className="w-4 h-4" />
+            </button>
+          </div>
+
+          <form onSubmit={handleUpdateUser} className="space-y-3 w-full text-xs">
+            <div>
+              <label className="input-label">Full Name</label>
+              <input
+                type="text"
+                value={editFullName}
+                onChange={(e) => setEditFullName(e.target.value)}
+                className="input-field w-full text-xs"
+              />
             </div>
 
-            <form onSubmit={handleUpdateUser}>
-              <div className="form-group">
-                <label>Full Name:</label>
+            <div>
+              <label className="input-label">New Password (Leave blank to keep current)</label>
+              <input
+                type="password"
+                value={editPassword}
+                onChange={(e) => setEditPassword(e.target.value)}
+                placeholder="••••••••"
+                className="input-field w-full text-xs"
+              />
+            </div>
+
+            <div>
+              <label className="input-label">Scrape Quota Limit (0 = Unlimited)</label>
+              <input
+                type="number"
+                value={editQuota}
+                onChange={(e) => setEditQuota(e.target.value)}
+                min="0"
+                className="input-field w-full text-xs"
+              />
+            </div>
+
+            <div className="space-y-1.5 pt-1">
+              <label className="flex items-center space-x-2 cursor-pointer">
                 <input
-                  type="text"
-                  value={editFullName}
-                  onChange={(e) => setEditFullName(e.target.value)}
+                  type="checkbox"
+                  checked={editResetUsage}
+                  onChange={(e) => setEditResetUsage(e.target.checked)}
+                  className="rounded border-slate-300 text-indigo-600 focus:ring-0"
                 />
-              </div>
+                <span>Reset Scraped Count Usage to 0</span>
+              </label>
 
-              <div className="form-group">
-                <label>Scraping Quota Limit (Records):</label>
+              <label className="flex items-center space-x-2 cursor-pointer">
                 <input
-                  type="number"
-                  min="0"
-                  value={editQuota}
-                  onChange={(e) => setEditQuota(e.target.value)}
+                  type="checkbox"
+                  checked={editIsActive}
+                  onChange={(e) => setEditIsActive(e.target.checked)}
+                  className="rounded border-slate-300 text-indigo-600 focus:ring-0"
                 />
-                <small>Set to 0 for unlimited scraping capacity.</small>
-              </div>
+                <span>Account Active</span>
+              </label>
 
-              <div className="form-group-checkbox highlight-box">
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={editResetUsage}
-                    onChange={(e) => setEditResetUsage(e.target.checked)}
-                  />
-                  <span><strong>↻ Reset active usage to 0</strong> (gives fresh quota of {editQuota} records)</span>
-                </label>
-              </div>
-
-              <div className="form-group">
-                <label>Reset Password (Leave blank to keep unchanged):</label>
+              <label className="flex items-center space-x-2 cursor-pointer">
                 <input
-                  type="password"
-                  placeholder="Enter new password if changing"
-                  value={editPassword}
-                  onChange={(e) => setEditPassword(e.target.value)}
+                  type="checkbox"
+                  checked={editIsAdmin}
+                  onChange={(e) => setEditIsAdmin(e.target.checked)}
+                  className="rounded border-slate-300 text-indigo-600 focus:ring-0"
                 />
-              </div>
+                <span>Administrator Role</span>
+              </label>
+            </div>
 
-              <div className="form-group-checkbox">
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={editIsActive}
-                    onChange={(e) => setEditIsActive(e.target.checked)}
-                  />
-                  <span>Account Active (Allow Login &amp; Scraping)</span>
-                </label>
-              </div>
-
-              <div className="form-group-checkbox">
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={editIsAdmin}
-                    onChange={(e) => setEditIsAdmin(e.target.checked)}
-                  />
-                  <span>Administrator Account</span>
-                </label>
-              </div>
-
-              <div className="modal-actions">
-                <button type="button" className="btn-cancel" onClick={() => setEditUser(null)}>
-                  Cancel
-                </button>
-                <button type="submit" className="btn-submit">
-                  Save Changes
-                </button>
-              </div>
-            </form>
-          </div>
+            <div className="flex items-center justify-end space-x-2 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setEditUser(null)}
+                className="btn-secondary !text-xs"
+              >
+                Cancel
+              </button>
+              <button type="submit" className="btn-primary !text-xs">
+                Save Changes
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>
