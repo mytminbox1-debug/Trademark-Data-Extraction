@@ -460,11 +460,6 @@ function ModernLoginPage({ onLogin, error }) {
     setSubmitting(false)
   }
 
-  function fillDemo(u, p) {
-    setUsername(u)
-    setPassword(p)
-  }
-
   return (
     <div className="login-split">
       {/* Left Ambient Branding Panel */}
@@ -522,81 +517,105 @@ function ModernLoginPage({ onLogin, error }) {
       {/* Right Login Form Card */}
       <div className="login-right">
         <div className="login-card">
+          <div className="login-card-edge-accent" />
+
           <div className="login-card-header">
+            <div className="login-card-icon-badge">
+              <LockIcon className="w-5 h-5 text-indigo-600" />
+            </div>
             <h2 className="login-card-title">Portal Sign In</h2>
             <p className="login-card-desc">Enter your credentials to access the intelligence dashboard</p>
           </div>
 
           {error && (
-            <div className="login-error-banner">
+            <div className="login-error-banner animate-shake">
               <span className="mr-2">⚠️</span>
               <span>{error}</span>
             </div>
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className="input-label">Username</label>
-              <input
-                type="text"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder="e.g. admin or your username"
-                required
-                className="input-field w-full text-sm font-medium"
-              />
+            <div className="login-input-group">
+              <label className="login-input-label" htmlFor="portal-username">Username</label>
+              <div className="login-input-wrapper">
+                <div className="login-input-icon">
+                  <UserIcon className="w-4 h-4" />
+                </div>
+                <input
+                  id="portal-username"
+                  type="text"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder="e.g. admin or username"
+                  required
+                  autoComplete="username"
+                  className="login-input-field"
+                />
+              </div>
             </div>
 
-            <div>
-              <div className="flex justify-between items-center mb-1">
-                <label className="input-label !mb-0">Password</label>
+            <div className="login-input-group">
+              <div className="flex justify-between items-center mb-1.5">
+                <label className="login-input-label !mb-0" htmlFor="portal-password">Password</label>
                 <button
                   type="button"
                   onClick={() => setShowPw(!showPw)}
-                  className="text-xs text-indigo-600 hover:text-indigo-800 font-bold"
+                  className="login-pw-toggle-btn"
+                  tabIndex={-1}
                 >
-                  {showPw ? 'Hide' : 'Show'}
+                  {showPw ? (
+                    <>
+                      <EyeOffIcon className="w-3.5 h-3.5" />
+                      <span>Hide</span>
+                    </>
+                  ) : (
+                    <>
+                      <EyeIcon className="w-3.5 h-3.5" />
+                      <span>Show</span>
+                    </>
+                  )}
                 </button>
               </div>
-              <input
-                type={showPw ? 'text' : 'password'}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                required
-                className="input-field w-full text-sm font-medium"
-              />
+              <div className="login-input-wrapper">
+                <div className="login-input-icon">
+                  <LockIcon className="w-4 h-4" />
+                </div>
+                <input
+                  id="portal-password"
+                  type={showPw ? 'text' : 'password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••••••"
+                  required
+                  autoComplete="current-password"
+                  className="login-input-field !pr-10"
+                />
+              </div>
             </div>
 
             <button
               type="submit"
               disabled={submitting || !username.trim() || !password}
-              className="btn-primary w-full text-sm !py-2.5 font-bold flex items-center justify-center space-x-2"
+              className="login-submit-btn-improved group"
             >
-              <span>{submitting ? 'Signing In...' : 'Sign In to Dashboard'}</span>
-              <span className="text-base">&rarr;</span>
+              {submitting ? (
+                <>
+                  <div className="login-spinner-ring" />
+                  <span>Signing In...</span>
+                </>
+              ) : (
+                <>
+                  <span>Sign In to Dashboard</span>
+                  <ArrowRightIcon className="w-4 h-4 transition-transform group-hover:translate-x-1" />
+                </>
+              )}
             </button>
           </form>
 
-          {/* Quick Demo Fill Helper */}
-          <div className="login-demo-box">
-            <span className="demo-label">Quick Demo Access:</span>
-            <div className="flex flex-wrap gap-2 mt-1.5">
-              <button
-                type="button"
-                onClick={() => fillDemo('admin', 'admin123')}
-                className="demo-btn"
-              >
-                <strong>admin</strong> / admin123
-              </button>
-              <button
-                type="button"
-                onClick={() => fillDemo('demo', 'demo123')}
-                className="demo-btn"
-              >
-                <strong>demo</strong> / demo123
-              </button>
-            </div>
+          {/* Security Assurance Badge */}
+          <div className="login-card-security-footer">
+            <ShieldCheckIcon className="w-3.5 h-3.5 text-emerald-600" />
+            <span>256-Bit TLS Encrypted • Authorized IP India Personnel Only</span>
           </div>
         </div>
       </div>
