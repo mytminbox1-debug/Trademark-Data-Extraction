@@ -276,3 +276,15 @@ export function ShieldCheckIcon({ className = "w-5 h-5", width = "1.25em", heigh
     </svg>
   )
 }
+
+export function JournalIcon({ className = "w-5 h-5", width = "1.25em", height = "1.25em", ...props }) {
+  return (
+    <svg className={className} width={width} height={height} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+      <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1-2.5-2.5Z" />
+      <path d="M6 6h10" />
+      <path d="M6 10h10" />
+      <path d="M6 14h6" />
+    </svg>
+  )
+}
+

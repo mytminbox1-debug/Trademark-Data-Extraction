@@ -10,6 +10,7 @@ import {
   UserIcon,
   LogOutIcon,
   ShieldCheckIcon,
+  JournalIcon,
 } from './Icons'
 
 export default function Navbar({
@@ -30,6 +31,7 @@ export default function Navbar({
     { id: 'scraper', label: 'Scraper Control', icon: ScraperIcon, pulse: isRunning },
     { id: 'analytics', label: 'Analytics & Trends', icon: AnalyticsIcon },
     { id: 'exports', label: 'Document Vault', icon: ExportIcon },
+    { id: 'journal', label: 'Trademark Journal', icon: JournalIcon, externalUrl: 'https://trademark-data-journal-frontend.onrender.com/' },
   ]
 
   if (user?.is_admin) {
@@ -66,6 +68,26 @@ export default function Navbar({
         <nav className="navbar-nav">
           {navItems.map((item) => {
             const Icon = item.icon
+            if (item.externalUrl) {
+              return (
+                <a
+                  key={item.id}
+                  href={item.externalUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="nav-link group hover:text-indigo-400"
+                  title="Open Trademark Journal Portal"
+                >
+                  <Icon className="w-4 h-4 text-slate-400 group-hover:text-indigo-400" />
+                  <span>{item.label}</span>
+                  <svg className="w-3 h-3 text-slate-500 group-hover:text-indigo-400 ml-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+                    <polyline points="15 3 21 3 21 9" />
+                    <line x1="10" y1="14" x2="21" y2="3" />
+                  </svg>
+                </a>
+              )
+            }
             const isActive = currentTab === item.id || (currentTab === 'trademark-detail' && item.id === 'trademarks')
             return (
               <button
@@ -152,6 +174,26 @@ export default function Navbar({
           <div className="mobile-nav-list">
             {navItems.map((item) => {
               const Icon = item.icon
+              if (item.externalUrl) {
+                return (
+                  <a
+                    key={item.id}
+                    href={item.externalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="mobile-nav-link text-slate-300 hover:text-white"
+                  >
+                    <Icon className="w-5 h-5 text-slate-400" />
+                    <span>{item.label}</span>
+                    <svg className="w-3.5 h-3.5 text-slate-400 ml-auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+                      <polyline points="15 3 21 3 21 9" />
+                      <line x1="10" y1="14" x2="21" y2="3" />
+                    </svg>
+                  </a>
+                )
+              }
               const isActive = currentTab === item.id
               return (
                 <button
