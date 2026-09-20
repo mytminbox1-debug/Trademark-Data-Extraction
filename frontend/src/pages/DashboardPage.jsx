@@ -340,24 +340,33 @@ export default function DashboardPage({
                   <div
                     key={status}
                     onClick={() => onNavigate('trademarks', { status })}
-                    className="flex items-center justify-between p-2 rounded-xl bg-slate-50/70 hover:bg-indigo-50/50 cursor-pointer transition-all group"
+                    className="cursor-pointer group"
                   >
-                    <div className="flex items-center space-x-2">
-                      <span
-                        className={`badge ${
-                          status.toLowerCase().includes('reg')
-                            ? 'badge-success'
-                            : status.toLowerCase().includes('opp') || status.toLowerCase().includes('obj')
-                            ? 'badge-error'
-                            : 'badge-info'
-                        } text-[10px] font-bold`}
-                      >
-                        {status}
+                    <div className="flex items-center justify-between text-xs font-semibold text-slate-700 mb-1">
+                      <span className="group-hover:text-indigo-600 flex items-center space-x-1.5">
+                        <span
+                          className={`badge ${
+                            status.toLowerCase().includes('reg')
+                              ? 'badge-success'
+                              : status.toLowerCase().includes('opp') || status.toLowerCase().includes('obj')
+                              ? 'badge-error'
+                              : 'badge-info'
+                          } text-[10px] font-bold`}
+                        >
+                          {status}
+                        </span>
+                        <span className="text-slate-400 font-mono text-[11px]">({count})</span>
+                      </span>
+                      <span className="text-slate-600 font-mono text-[11px] font-bold">
+                        {percent}%
                       </span>
                     </div>
-                    <span className="text-xs font-bold text-slate-700 font-mono">
-                      {count} ({percent}%)
-                    </span>
+                    <div className="class-bar-track">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-300"
+                        style={{ width: `${percent}%` }}
+                      />
+                    </div>
                   </div>
                 )
               })

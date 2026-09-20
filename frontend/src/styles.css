@@ -707,6 +707,12 @@ svg {
   border-radius: var(--radius-lg);
   padding: 1.25rem;
   box-shadow: var(--shadow-card);
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.card:hover {
+  box-shadow: 0 8px 24px -4px rgba(15, 23, 42, 0.06), 0 2px 6px -1px rgba(15, 23, 42, 0.03);
+  border-color: #cbd5e1;
 }
 
 .card-header {
@@ -733,11 +739,22 @@ svg {
 }
 
 .card-hover:hover {
+  transform: translateY(-2px);
   box-shadow: var(--shadow-hover);
-  border-color: var(--slate-300);
+  border-color: var(--primary-300);
 }
 
-/* ================= BUTTONS ================= */
+/* ================= BUTTONS & HOVER EFFECTS ================= */
+button,
+.btn-primary,
+.btn-secondary,
+.btn-hero-primary,
+.btn-hero-secondary,
+.view-switcher-btn,
+.pagination-btn {
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
 .btn-primary {
   background: var(--primary-600);
   color: #ffffff;
@@ -746,13 +763,17 @@ svg {
   padding: 0.5rem 1rem;
   border-radius: var(--radius-md);
   cursor: pointer;
-  transition: all 0.15s ease;
-  box-shadow: var(--shadow-subtle);
+  box-shadow: 0 2px 4px rgba(79, 70, 229, 0.2);
 }
 
 .btn-primary:hover:not(:disabled) {
   background: var(--primary-700);
-  transform: translateY(-1px);
+  transform: translateY(-1.5px);
+  box-shadow: 0 6px 18px -2px rgba(79, 70, 229, 0.35);
+}
+
+.btn-primary:active:not(:disabled) {
+  transform: translateY(0px) scale(0.98);
 }
 
 .btn-primary:disabled {
@@ -768,7 +789,6 @@ svg {
   padding: 0.5rem 1rem;
   border-radius: var(--radius-md);
   cursor: pointer;
-  transition: all 0.15s ease;
   box-shadow: var(--shadow-subtle);
 }
 
@@ -776,6 +796,12 @@ svg {
   background: var(--slate-50);
   color: var(--slate-900);
   border-color: var(--slate-300);
+  transform: translateY(-1.5px);
+  box-shadow: 0 4px 12px -2px rgba(0, 0, 0, 0.08);
+}
+
+.btn-secondary:active:not(:disabled) {
+  transform: translateY(0px) scale(0.98);
 }
 
 /* ================= INPUTS & FORMS ================= */

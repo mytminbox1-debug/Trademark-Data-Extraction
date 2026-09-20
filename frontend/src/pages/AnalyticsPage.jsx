@@ -129,7 +129,7 @@ export default function AnalyticsPage({ results = [], onNavigate }) {
                     <div className="class-bar-track">
                       <div
                         className="class-bar-fill"
-                        style={{ width: `${widthPercent}%` }}
+                        style={{ width: `${Math.max(6, percent)}%` }}
                       />
                     </div>
                   </div>
@@ -156,7 +156,6 @@ export default function AnalyticsPage({ results = [], onNavigate }) {
             <div className="space-y-3">
               {sortedStatuses.map(([status, count]) => {
                 const percent = Math.round((count / (total || 1)) * 100)
-                const widthPercent = Math.max(8, Math.round((count / maxStatusCount) * 100))
 
                 return (
                   <div
@@ -177,14 +176,14 @@ export default function AnalyticsPage({ results = [], onNavigate }) {
                         >
                           {status}
                         </span>
-                        <span className="text-slate-500">({count} filings)</span>
+                        <span className="text-slate-500">({count} filing{count > 1 ? 's' : ''})</span>
                       </span>
                       <span className="font-mono text-slate-700 font-bold">{percent}%</span>
                     </div>
                     <div className="class-bar-track">
                       <div
                         className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-500"
-                        style={{ width: `${widthPercent}%` }}
+                        style={{ width: `${Math.max(6, percent)}%` }}
                       />
                     </div>
                   </div>
