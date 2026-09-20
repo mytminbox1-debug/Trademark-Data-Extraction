@@ -11,6 +11,7 @@ import PdfViewerModal from '../components/PdfViewerModal'
 export default function TrademarkDetailPage({
   trademark,
   onBack,
+  onExportSingleZip,
 }) {
   const [selectedPdfDoc, setSelectedPdfDoc] = useState(null)
   if (!trademark) {
@@ -55,14 +56,26 @@ export default function TrademarkDetailPage({
 
   return (
     <div className="page-container space-y-6">
-      {/* Back Navigation Link */}
-      <button
-        onClick={onBack}
-        className="inline-flex items-center text-xs font-bold text-indigo-600 hover:text-indigo-800 transition-colors"
-      >
-        <ChevronLeftIcon className="w-4 h-4 mr-1" />
-        <span>← Back to Trademarks Registry</span>
-      </button>
+      {/* Back Navigation Link & Action Bar */}
+      <div className="flex items-center justify-between gap-3">
+        <button
+          onClick={onBack}
+          className="inline-flex items-center text-xs font-bold text-indigo-600 hover:text-indigo-800 transition-colors"
+        >
+          <ChevronLeftIcon className="w-4 h-4 mr-1" />
+          <span>← Back to Trademarks Registry</span>
+        </button>
+
+        {onExportSingleZip && appNo && appNo !== 'N/A' && (
+          <button
+            onClick={() => onExportSingleZip(appNo)}
+            className="btn-secondary !text-xs !py-1.5 !px-3 font-semibold flex items-center space-x-1.5 shadow-xs"
+          >
+            <PdfIcon className="w-3.5 h-3.5 text-rose-500" />
+            <span>Download All Documents (.ZIP)</span>
+          </button>
+        )}
+      </div>
 
       {/* ================= HERO DETAIL HEADER ================= */}
       <div
@@ -259,7 +272,7 @@ export default function TrademarkDetailPage({
               date = d.Timestamp || d.date || d.timestamp || filingDate
             }
             if (!fname) fname = `Document_${idx + 1}.pdf`
-            if (!fname.toLowerCase().endswith('.pdf')) fname += '.pdf'
+            if (!fname.toLowerCase().endsWith('.pdf')) fname += '.pdf'
             if (!title) title = `Document ${idx + 1}`
             docList.push({
               appNo,
