@@ -31,7 +31,6 @@ export default function Navbar({
     { id: 'scraper', label: 'Scraper Control', icon: ScraperIcon, pulse: isRunning },
     { id: 'analytics', label: 'Analytics & Trends', icon: AnalyticsIcon },
     { id: 'exports', label: 'Document Vault', icon: ExportIcon },
-    { id: 'journal', label: 'Trademark Journal', icon: JournalIcon, externalUrl: 'https://trademark-data-journal-frontend.onrender.com/' },
   ]
 
   if (user?.is_admin) {
