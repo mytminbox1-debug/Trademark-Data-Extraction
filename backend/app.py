@@ -823,7 +823,7 @@ def download_pdf(app_no, filename):
 
     # 4. On-demand full document re-scrape from IP India via scraper engine
     try:
-        scraper = TrademarkScraper(app_no=app_no_str)
+        scraper = TrademarkScraper(username="system")
         scraper.scrape_trademark(app_no_str)
 
         # Check DB again after scrape
