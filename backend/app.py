@@ -853,7 +853,7 @@ ET
     return bytes(out)
 
 
-@app.route("/api/download/pdf/<app_no>/<filename>")
+@app.route("/api/download/pdf/<app_no>/<path:filename>")
 def download_pdf(app_no, filename):
     import urllib.parse
     clean_filename = urllib.parse.unquote(filename).strip()
@@ -862,6 +862,11 @@ def download_pdf(app_no, filename):
     doc_dir = os.path.join(DATA_DIR, app_no_str, "documents")
     target_file = None
 
+    def _norm(s):
+        return re.sub(r'[^a-zA-Z0-9]', '', str(s)).lower().replace('pdf', '')
+
+    target_norm = _norm(clean_filename)
+
     if os.path.exists(doc_dir) and os.path.isdir(doc_dir):
         # 1. Exact match
         if os.path.isfile(os.path.join(doc_dir, clean_filename)):
@@ -869,12 +874,16 @@ def download_pdf(app_no, filename):
         # 2. With .pdf
         elif not clean_filename.lower().endswith(".pdf") and os.path.isfile(os.path.join(doc_dir, clean_filename + ".pdf")):
             target_file = os.path.join(doc_dir, clean_filename + ".pdf")
-        # 3. Case-insensitive and prefix match
+        # 3. Sanitized filenames
+        elif os.path.isfile(os.path.join(doc_dir, re.sub(r'[\\/*?:"<>|]', "_", clean_filename))):
+            target_file = os.path.join(doc_dir, re.sub(r'[\\/*?:"<>|]', "_", clean_filename))
+        elif os.path.isfile(os.path.join(doc_dir, re.sub(r'[\\/*?:"<>|]', "_", clean_filename) + ".pdf")):
+            target_file = os.path.join(doc_dir, re.sub(r'[\\/*?:"<>|]', "_", clean_filename) + ".pdf")
         else:
             files = [f for f in os.listdir(doc_dir) if f.lower().endswith(".pdf")]
-            base_target = clean_filename.lower().replace(".pdf", "")
             for f in files:
-                if f.lower() == clean_filename.lower() or f.lower().replace(".pdf", "") == base_target:
+                f_norm = _norm(f)
+                if f_norm == target_norm or (target_norm and target_norm in f_norm) or (f_norm and f_norm in target_norm):
                     target_file = os.path.join(doc_dir, f)
                     break
             # 4. Match index in Document_N
@@ -884,9 +893,44 @@ def download_pdf(app_no, filename):
                     idx = int(match.group(1)) - 1
                     if 0 <= idx < len(files):
                         target_file = os.path.join(doc_dir, files[idx])
-                if not target_file:
+                if not target_file and len(files) == 1:
                     target_file = os.path.join(doc_dir, files[0])
 
+    # If original file is not on local disk, check if database record has live IP India Url
+    if not target_file or not os.path.exists(target_file):
+        try:
+            records = load_trademark_records()
+            for r in records:
+                if str(r.get("Application Number", "") or r.get("application_number", "")).strip() == app_no_str:
+                    doc_list = r.get("Document Info", []) or []
+                    for d in doc_list:
+                        if isinstance(d, dict):
+                            d_name = d.get("FileName") or d.get("filename") or d.get("name") or ""
+                            d_url = d.get("Url") or d.get("url") or ""
+                            if d_url and (not target_norm or _norm(d_name) == target_norm or _norm(d_name) in target_norm or target_norm in _norm(d_name)):
+                                os.makedirs(doc_dir, exist_ok=True)
+                                save_name = re.sub(r'[\\/*?:"<>|]', "_", d_name) or "scraped_doc"
+                                if not save_name.lower().endswith(".pdf"):
+                                    save_name += ".pdf"
+                                save_path = os.path.join(doc_dir, save_name)
+                                headers = {
+                                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+                                    "Accept": "application/pdf,*/*",
+                                }
+                                dl_res = requests.get(d_url, stream=True, headers=headers, verify=False, timeout=60)
+                                if dl_res.status_code == 200:
+                                    with open(save_path, "wb") as f_out:
+                                        for chunk in dl_res.iter_content(chunk_size=65536):
+                                            if chunk:
+                                                f_out.write(chunk)
+                                    if os.path.exists(save_path) and os.path.getsize(save_path) > 500:
+                                        target_file = save_path
+                                        break
+                    break
+        except Exception as e:
+            log_message(f"[WARNING] Live original PDF fetch failed: {e}")
+
+    # If authentic original scraped PDF is available, serve it inline
     if target_file and os.path.isfile(target_file) and os.path.getsize(target_file) > 0:
         return send_file(
             target_file,
@@ -895,7 +939,7 @@ def download_pdf(app_no, filename):
             download_name=os.path.basename(target_file),
         )
 
-    # Fallback: dynamically generate standard official PDF document
+    # Fallback only if original is unavailable
     pdf_bytes = _generate_trademark_pdf(app_no_str, clean_filename)
     download_name = clean_filename if clean_filename.lower().endswith(".pdf") else f"{clean_filename}.pdf"
     return send_file(
@@ -943,14 +987,30 @@ def download_single_app_pdf_zip(app_no):
                 doc_info = ["Document_1.pdf"]
 
             for idx, doc in enumerate(doc_info):
+                d_url = ""
                 if isinstance(doc, dict):
                     fname = doc.get("FileName") or doc.get("filename") or doc.get("name") or f"Document_{idx+1}.pdf"
+                    d_url = doc.get("Url") or doc.get("url") or ""
                 else:
                     fname = str(doc) if str(doc).strip() else f"Document_{idx+1}.pdf"
                 if not fname.lower().endswith(".pdf"):
                     fname += ".pdf"
                 
-                pdf_bytes = _generate_trademark_pdf(app_no_str, fname)
+                pdf_bytes = None
+                if d_url:
+                    try:
+                        headers = {
+                            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+                            "Accept": "application/pdf,*/*",
+                        }
+                        dl_res = requests.get(d_url, stream=True, headers=headers, verify=False, timeout=30)
+                        if dl_res.status_code == 200 and len(dl_res.content) > 500:
+                            pdf_bytes = dl_res.content
+                    except Exception:
+                        pass
+
+                if not pdf_bytes:
+                    pdf_bytes = _generate_trademark_pdf(app_no_str, fname)
                 zip_file.writestr(f"{app_no_str}/{fname}", pdf_bytes)
 
     stream.seek(0)
