@@ -11,7 +11,7 @@ import {
 } from './components/Icons'
 
 export default function AdminDashboard({ currentUser, onBack }) {
-  const [activeTab, setActiveTab] = useState('users') // 'users' | 'otp' | 'stats'
+  const [activeTab, setActiveTab] = useState('users') // 'users' | 'otp'
   const [stats, setStats] = useState(null)
   const [users, setUsers] = useState([])
   const [authConfigs, setAuthConfigs] = useState([])
@@ -33,7 +33,7 @@ export default function AdminDashboard({ currentUser, onBack }) {
   // Edit User Form
   const [editFullName, setEditFullName] = useState('')
   const [editQuota, setEditQuota] = useState(100)
-  const [editResetUsage, setEditResetUsage] = useState(true)
+  const [editResetUsage, setEditResetUsage] = useState(false)
   const [editIsActive, setEditIsActive] = useState(true)
   const [editIsAdmin, setEditIsAdmin] = useState(false)
   const [editPassword, setEditPassword] = useState('')
@@ -51,7 +51,7 @@ export default function AdminDashboard({ currentUser, onBack }) {
     loadAllAdminData()
   }, [])
 
-  // Cooldown timer
+  // Cooldown timer tick
   useEffect(() => {
     const timer = setInterval(() => {
       setAuthConfigs((prevConfigs) =>
@@ -132,7 +132,7 @@ export default function AdminDashboard({ currentUser, onBack }) {
     setEditUser(user)
     setEditFullName(user.full_name || '')
     setEditQuota(user.scrape_limit ?? 100)
-    setEditResetUsage(true)
+    setEditResetUsage(false)
     setEditIsActive(user.is_active ?? true)
     setEditIsAdmin(user.is_admin ?? false)
     setEditPassword('')
@@ -206,7 +206,7 @@ export default function AdminDashboard({ currentUser, onBack }) {
       const data = await res.json()
       setNewTestResult({
         success: data.success,
-        message: data.message || (data.success ? 'Connection verified!' : 'Connection test failed.')
+        message: data.message || (data.success ? 'IMAP Connection verified!' : 'Connection test failed.')
       })
     } catch (err) {
       setNewTestResult({ success: false, message: `Error: ${err.message}` })
@@ -341,7 +341,11 @@ export default function AdminDashboard({ currentUser, onBack }) {
             <span>Sync Data</span>
           </button>
 
-          <button onClick={onBack} className="btn-secondary text-xs font-bold">
+          <button
+            onClick={onBack}
+            className="btn-secondary text-xs"
+            title="Return to main dashboard"
+          >
             ← Exit to Dashboard
           </button>
         </div>
@@ -350,7 +354,7 @@ export default function AdminDashboard({ currentUser, onBack }) {
       {/* Alert Banner */}
       {actionMsg.text && (
         <div
-          className={`p-3 rounded-xl text-xs font-semibold flex items-center space-x-2 ${
+          className={`p-3 rounded-xl text-xs font-semibold flex items-center space-x-2 animate-slide-down ${
             actionMsg.type === 'error'
               ? 'bg-rose-50 text-rose-700 border border-rose-200'
               : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
@@ -363,28 +367,52 @@ export default function AdminDashboard({ currentUser, onBack }) {
 
       {/* KPI Stats Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="p-4 bg-white rounded-2xl border border-slate-200 shadow-xs">
-          <span className="text-[11px] font-bold text-slate-500 uppercase">Registered Users</span>
+        {/* Users Card */}
+        <div className="p-4 bg-white rounded-2xl border border-slate-200 shadow-xs hover:border-slate-300 transition-all">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Registered Users</span>
+            <div className="p-2 rounded-xl bg-indigo-50 text-indigo-600">
+              <UserIcon className="w-4 h-4" />
+            </div>
+          </div>
           <p className="text-2xl font-extrabold text-slate-900 mt-1">{stats?.total_users ?? users.length}</p>
           <span className="text-xs font-bold text-emerald-600 mt-1 block">
             ● {stats?.active_users ?? users.filter((u) => u.is_active).length} Active Accounts
           </span>
         </div>
 
-        <div className="p-4 bg-white rounded-2xl border border-slate-200 shadow-xs">
-          <span className="text-[11px] font-bold text-slate-500 uppercase">Total Extractions</span>
+        {/* Total Extractions */}
+        <div className="p-4 bg-white rounded-2xl border border-slate-200 shadow-xs hover:border-slate-300 transition-all">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Total Extractions</span>
+            <div className="p-2 rounded-xl bg-emerald-50 text-emerald-600">
+              <CheckIcon className="w-4 h-4" />
+            </div>
+          </div>
           <p className="text-2xl font-extrabold text-indigo-600 mt-1">{stats?.total_scraped ?? 0}</p>
           <span className="text-xs text-slate-500 mt-1 block">Processed records in DB</span>
         </div>
 
-        <div className="p-4 bg-white rounded-2xl border border-slate-200 shadow-xs">
-          <span className="text-[11px] font-bold text-slate-500 uppercase">Queue In-Flight</span>
+        {/* Queue In-Flight */}
+        <div className="p-4 bg-white rounded-2xl border border-slate-200 shadow-xs hover:border-slate-300 transition-all">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Queue In-Flight</span>
+            <div className="p-2 rounded-xl bg-amber-50 text-amber-600">
+              <ShieldCheckIcon className="w-4 h-4" />
+            </div>
+          </div>
           <p className="text-2xl font-extrabold text-amber-600 mt-1">{stats?.total_queued ?? 0}</p>
           <span className="text-xs text-slate-500 mt-1 block">Pending across all users</span>
         </div>
 
-        <div className="p-4 bg-white rounded-2xl border border-slate-200 shadow-xs">
-          <span className="text-[11px] font-bold text-slate-500 uppercase">Gmail OTP Pool</span>
+        {/* Gmail OTP Pool */}
+        <div className="p-4 bg-white rounded-2xl border border-slate-200 shadow-xs hover:border-slate-300 transition-all">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Gmail OTP Pool</span>
+            <div className="p-2 rounded-xl bg-violet-50 text-violet-600">
+              <AdminIcon className="w-4 h-4" />
+            </div>
+          </div>
           <p className="text-2xl font-extrabold text-emerald-600 mt-1">
             {authConfigs.filter((c) => c.is_active && (c.cooldown_remaining_sec || 0) === 0).length} / {authConfigs.length} Ready
           </p>
@@ -421,80 +449,123 @@ export default function AdminDashboard({ currentUser, onBack }) {
       {activeTab === 'users' && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="relative w-full sm:w-72">
-              <SearchIcon className="absolute left-3 top-2.5 w-4 h-4 text-slate-400" />
+            <div className="relative w-full sm:w-80">
+              <SearchIcon className="absolute left-3.5 top-3 w-4 h-4 text-slate-400" />
               <input
                 type="text"
                 value={userSearchQuery}
                 onChange={(e) => setUserSearchQuery(e.target.value)}
-                placeholder="Search users..."
-                className="input-field !pl-9 w-full text-xs"
+                placeholder="Search users by name or username..."
+                className="input-field !pl-10 w-full text-xs"
               />
             </div>
 
-            <button onClick={() => setShowAddUser(true)} className="btn-primary text-xs">
-              + Create User Account
+            <button onClick={() => setShowAddUser(true)} className="btn-primary text-xs flex items-center space-x-1.5">
+              <span>+ Create User Account</span>
             </button>
           </div>
 
-          <div className="card !p-0 overflow-hidden border border-slate-200">
+          <div className="card !p-0 overflow-hidden border border-slate-200 shadow-xs bg-white rounded-2xl">
             <div className="table-responsive">
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>User</th>
+                    <th>User Profile</th>
                     <th>Role</th>
                     <th>Scrape Quota Limit</th>
-                    <th>Current Usage</th>
+                    <th>Current Utilization</th>
                     <th>Status</th>
                     <th className="text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredUsers.map((u) => (
-                    <tr key={u.id}>
-                      <td>
-                        <div className="font-bold text-slate-900 text-xs">{u.full_name || u.username}</div>
-                        <div className="text-[11px] text-slate-400">@{u.username}</div>
-                      </td>
-                      <td>
-                        <span className={`badge ${u.is_admin ? 'badge-warning' : 'badge-info'} text-[10px]`}>
-                          {u.is_admin ? 'Admin' : 'Member'}
-                        </span>
-                      </td>
-                      <td className="font-semibold text-slate-700">
-                        {u.scrape_limit === 0 ? 'Unlimited (∞)' : `${u.scrape_limit} apps`}
-                      </td>
-                      <td>
-                        <span className="font-mono font-bold text-indigo-600 text-xs">
-                          {u.scraped_count || 0}
-                        </span>
-                        <span className="text-slate-400 text-[11px]"> extracted</span>
-                      </td>
-                      <td>
-                        <span className={`badge ${u.is_active ? 'badge-success' : 'badge-error'} text-[10px]`}>
-                          {u.is_active ? 'Active' : 'Disabled'}
-                        </span>
-                      </td>
-                      <td className="text-right space-x-2 whitespace-nowrap">
-                        <button
-                          onClick={() => openEditModal(u)}
-                          className="btn-secondary !text-[11px] !py-1 !px-2.5 text-indigo-600 font-bold"
-                        >
-                          Edit
-                        </button>
-                        {u.id !== currentUser.id && (
-                          <button
-                            onClick={() => handleDeleteUser(u)}
-                            className="p-1 text-slate-400 hover:text-rose-600 rounded transition-colors"
-                            title="Delete user"
+                  {filteredUsers.map((u) => {
+                    const initials = (u.full_name || u.username || 'U')
+                      .split(' ')
+                      .map((n) => n[0])
+                      .join('')
+                      .toUpperCase()
+                      .slice(0, 2)
+
+                    return (
+                      <tr key={u.id} className="hover:bg-slate-50/70 transition-colors">
+                        <td>
+                          <div className="flex items-center space-x-3">
+                            <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-indigo-600 to-violet-500 text-white flex items-center justify-center font-bold text-xs shrink-0 shadow-xs">
+                              {initials}
+                            </div>
+                            <div>
+                              <div className="font-bold text-slate-900 text-xs">{u.full_name || u.username}</div>
+                              <div className="text-[11px] text-slate-400 font-mono">@{u.username}</div>
+                            </div>
+                          </div>
+                        </td>
+                        <td>
+                          <span
+                            className={`badge ${
+                              u.is_admin
+                                ? 'bg-amber-100 text-amber-800 border-amber-200'
+                                : 'bg-slate-100 text-slate-700 border-slate-200'
+                            } text-[10px] font-bold`}
                           >
-                            <TrashIcon className="w-3.5 h-3.5" />
+                            {u.is_admin ? '👑 Administrator' : '👤 Member'}
+                          </span>
+                        </td>
+                        <td>
+                          {u.scrape_limit === 0 ? (
+                            <span className="badge badge-success text-[11px] font-bold">
+                              ∞ Unlimited
+                            </span>
+                          ) : (
+                            <span className="font-semibold text-slate-700 text-xs">
+                              {u.scrape_limit.toLocaleString()} records
+                            </span>
+                          )}
+                        </td>
+                        <td>
+                          <div className="flex items-center space-x-1.5">
+                            <span className="font-mono font-bold text-indigo-600 text-xs">
+                              {(u.scraped_count || 0).toLocaleString()}
+                            </span>
+                            <span className="text-slate-400 text-[11px]">scraped</span>
+                          </div>
+                        </td>
+                        <td>
+                          <span
+                            className={`badge ${
+                              u.is_active ? 'badge-success' : 'badge-error'
+                            } text-[10px] font-bold`}
+                          >
+                            {u.is_active ? '● Active' : '✕ Disabled'}
+                          </span>
+                        </td>
+                        <td className="text-right space-x-2 whitespace-nowrap">
+                          <button
+                            onClick={() => openEditModal(u)}
+                            className="btn-secondary !text-xs !py-1 !px-2.5 text-indigo-600 font-bold hover:bg-indigo-50"
+                          >
+                            Edit
                           </button>
-                        )}
+                          {u.id !== currentUser?.id && (
+                            <button
+                              onClick={() => handleDeleteUser(u)}
+                              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors inline-flex items-center"
+                              title="Delete user"
+                            >
+                              <TrashIcon className="w-4 h-4" />
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                  {filteredUsers.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="text-center py-10 text-slate-400 text-xs">
+                        No users match your search query.
                       </td>
                     </tr>
-                  ))}
+                  )}
                 </tbody>
               </table>
             </div>
@@ -506,13 +577,13 @@ export default function AdminDashboard({ currentUser, onBack }) {
       {activeTab === 'otp' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Add Account Form */}
-          <div className="card space-y-4">
+          <div className="card space-y-4 bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
             <div className="card-header pb-3 border-b border-slate-100">
-              <h3 className="card-title text-sm">Add Account to Pool</h3>
-              <p className="card-desc text-[11px]">Connect Gmail for automatic OTP reading</p>
+              <h3 className="card-title text-sm">Add Gmail to OTP Pool</h3>
+              <p className="card-desc text-[11px]">Enables auto-reading of IP India login OTPs via IMAP</p>
             </div>
 
-            <form onSubmit={handleAddAccountToPool} className="space-y-3">
+            <form onSubmit={handleAddAccountToPool} className="space-y-3.5">
               <div>
                 <label className="input-label">Gmail Address</label>
                 <input
@@ -535,6 +606,7 @@ export default function AdminDashboard({ currentUser, onBack }) {
                   required
                   className="input-field w-full text-xs font-mono"
                 />
+                <p className="text-[10px] text-slate-400 mt-1">Generated in Google Account &gt; Security &gt; 2FA &gt; App Passwords</p>
               </div>
 
               <div>
@@ -550,24 +622,25 @@ export default function AdminDashboard({ currentUser, onBack }) {
 
               {newTestResult && (
                 <div
-                  className={`p-2.5 rounded-lg text-[11px] font-semibold ${
+                  className={`p-2.5 rounded-xl text-[11px] font-semibold flex items-center space-x-1.5 ${
                     newTestResult.success
                       ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                       : 'bg-rose-50 text-rose-700 border border-rose-200'
                   }`}
                 >
-                  {newTestResult.message}
+                  <span>{newTestResult.success ? '✓' : '⚠️'}</span>
+                  <span>{newTestResult.message}</span>
                 </div>
               )}
 
-              <div className="flex items-center space-x-2 pt-1">
+              <div className="flex items-center space-x-2 pt-2">
                 <button
                   type="button"
                   onClick={handleTestNewOtp}
                   disabled={testingNewOtp || !newOtpEmail.trim() || !newOtpPassword.trim()}
                   className="btn-secondary text-xs flex-1 text-center"
                 >
-                  {testingNewOtp ? 'Testing...' : 'Test Connection'}
+                  {testingNewOtp ? 'Testing IMAP...' : 'Test Connection'}
                 </button>
 
                 <button
@@ -582,19 +655,19 @@ export default function AdminDashboard({ currentUser, onBack }) {
           </div>
 
           {/* Active Accounts List */}
-          <div className="lg:col-span-2 card space-y-4">
+          <div className="lg:col-span-2 card space-y-4 bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
             <div className="card-header pb-3 border-b border-slate-100">
-              <h3 className="card-title text-sm">Active Authentication Accounts</h3>
-              <p className="card-desc text-[11px]">Accounts in rotation for high-volume captcha &amp; OTP</p>
+              <h3 className="card-title text-sm">Active OTP Accounts in Rotation</h3>
+              <p className="card-desc text-[11px]">Accounts used to receive IP India login OTPs during scraper execution</p>
             </div>
 
-            <div className="space-y-2.5">
+            <div className="space-y-3">
               {authConfigs.map((cfg) => {
                 const isCooling = (cfg.cooldown_remaining_sec || 0) > 0
                 return (
                   <div
                     key={cfg.id || cfg.email}
-                    className="p-3 bg-slate-50 rounded-xl border border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                    className="p-3.5 bg-slate-50/70 rounded-xl border border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs hover:bg-slate-50 transition-colors"
                   >
                     <div>
                       <div className="flex items-center space-x-2">
@@ -606,12 +679,12 @@ export default function AdminDashboard({ currentUser, onBack }) {
                               : isCooling
                               ? 'badge-warning'
                               : 'badge-success'
-                          } text-[10px]`}
+                          } text-[10px] font-bold`}
                         >
-                          {!cfg.is_active ? 'Disabled' : isCooling ? `Cooldown (${cfg.cooldown_remaining_sec}s)` : 'Ready'}
+                          {!cfg.is_active ? '✕ Disabled' : isCooling ? `⏳ Cooldown (${cfg.cooldown_remaining_sec}s)` : '● Ready'}
                         </span>
                       </div>
-                      <div className="text-[11px] text-slate-500 mt-0.5">
+                      <div className="text-[11px] text-slate-500 mt-1 font-mono">
                         {cfg.mobile ? `Mobile: ${cfg.mobile} • ` : ''}
                         Password: ••••••••
                       </div>
@@ -621,24 +694,26 @@ export default function AdminDashboard({ currentUser, onBack }) {
                       <button
                         onClick={() => handleTestAccount(cfg)}
                         disabled={testingAccountId === cfg.id}
-                        className="btn-secondary !py-1 !px-2 text-[11px]"
+                        className="btn-secondary !py-1 !px-2.5 text-xs text-indigo-600 font-bold"
                       >
-                        {testingAccountId === cfg.id ? 'Testing...' : 'Test'}
+                        {testingAccountId === cfg.id ? 'Testing...' : 'Test IMAP'}
                       </button>
 
                       <button
                         onClick={() => handleToggleAccount(cfg)}
-                        className="btn-secondary !py-1 !px-2 text-[11px]"
+                        className={`btn-secondary !py-1 !px-2.5 text-xs font-bold ${
+                          cfg.is_active ? 'text-amber-700' : 'text-emerald-700'
+                        }`}
                       >
                         {cfg.is_active ? 'Disable' : 'Enable'}
                       </button>
 
                       <button
                         onClick={() => handleDeleteAccount(cfg)}
-                        className="p-1 text-slate-400 hover:text-rose-600 rounded"
+                        className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
                         title="Remove account"
                       >
-                        <TrashIcon className="w-3.5 h-3.5" />
+                        <TrashIcon className="w-4 h-4" />
                       </button>
                     </div>
                   </div>
@@ -646,8 +721,8 @@ export default function AdminDashboard({ currentUser, onBack }) {
               })}
 
               {authConfigs.length === 0 && (
-                <div className="py-8 text-center text-slate-400 text-xs">
-                  No custom Gmail accounts in pool. Default system configuration is active.
+                <div className="py-10 text-center text-slate-400 text-xs">
+                  No Gmail accounts added. Scraper will fallback to system default credentials.
                 </div>
               )}
             </div>
@@ -655,174 +730,184 @@ export default function AdminDashboard({ currentUser, onBack }) {
         </div>
       )}
 
-      {/* ================= MODAL: ADD USER ================= */}
+      {/* ================= MODAL: CREATE USER ================= */}
       {showAddUser && (
-        <div className="selection-floating-bar !fixed !inset-x-0 !top-1/4 !bottom-auto !max-w-md !flex-col !gap-4 !p-6 shadow-2xl bg-white">
-          <div className="flex justify-between items-center w-full pb-2 border-b border-slate-100">
-            <h3 className="text-sm font-bold text-slate-900">Create New User Account</h3>
-            <button onClick={() => setShowAddUser(false)} className="text-slate-400 hover:text-slate-600">
-              <CloseIcon className="w-4 h-4" />
-            </button>
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full p-6 animate-scale-up">
+            <div className="flex justify-between items-center pb-3 border-b border-slate-100">
+              <h3 className="text-base font-bold text-slate-900">Create New User Account</h3>
+              <button onClick={() => setShowAddUser(false)} className="text-slate-400 hover:text-slate-600">
+                <CloseIcon className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateUser} className="space-y-4 pt-4 text-xs">
+              <div>
+                <label className="input-label">Username</label>
+                <input
+                  type="text"
+                  value={newUsername}
+                  onChange={(e) => setNewUsername(e.target.value)}
+                  placeholder="e.g. john.doe"
+                  required
+                  className="input-field w-full text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="input-label">Full Name</label>
+                <input
+                  type="text"
+                  value={newFullName}
+                  onChange={(e) => setNewFullName(e.target.value)}
+                  placeholder="e.g. John Doe"
+                  className="input-field w-full text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="input-label">Password</label>
+                <input
+                  type="password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Create secure password"
+                  required
+                  className="input-field w-full text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="input-label">Scrape Quota Limit (0 = Unlimited)</label>
+                <input
+                  type="number"
+                  value={newQuota}
+                  onChange={(e) => setNewQuota(e.target.value)}
+                  min="0"
+                  className="input-field w-full text-xs"
+                />
+              </div>
+
+              <label className="flex items-center space-x-2 cursor-pointer pt-1">
+                <input
+                  type="checkbox"
+                  checked={newIsAdmin}
+                  onChange={(e) => setNewIsAdmin(e.target.checked)}
+                  className="rounded border-slate-300 text-indigo-600 focus:ring-0 cursor-pointer"
+                />
+                <span className="font-bold text-slate-700">Grant Administrator Privileges</span>
+              </label>
+
+              <div className="flex items-center justify-end space-x-2 pt-4 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setShowAddUser(false)}
+                  className="btn-secondary !text-xs"
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn-primary !text-xs">
+                  Create User
+                </button>
+              </div>
+            </form>
           </div>
-
-          <form onSubmit={handleCreateUser} className="space-y-3 w-full text-xs">
-            <div>
-              <label className="input-label">Username</label>
-              <input
-                type="text"
-                value={newUsername}
-                onChange={(e) => setNewUsername(e.target.value)}
-                required
-                className="input-field w-full text-xs"
-              />
-            </div>
-
-            <div>
-              <label className="input-label">Full Name</label>
-              <input
-                type="text"
-                value={newFullName}
-                onChange={(e) => setNewFullName(e.target.value)}
-                className="input-field w-full text-xs"
-              />
-            </div>
-
-            <div>
-              <label className="input-label">Password</label>
-              <input
-                type="password"
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                required
-                className="input-field w-full text-xs"
-              />
-            </div>
-
-            <div>
-              <label className="input-label">Scrape Quota Limit (0 = Unlimited)</label>
-              <input
-                type="number"
-                value={newQuota}
-                onChange={(e) => setNewQuota(e.target.value)}
-                min="0"
-                className="input-field w-full text-xs"
-              />
-            </div>
-
-            <label className="flex items-center space-x-2 cursor-pointer pt-1">
-              <input
-                type="checkbox"
-                checked={newIsAdmin}
-                onChange={(e) => setNewIsAdmin(e.target.checked)}
-                className="rounded border-slate-300 text-indigo-600 focus:ring-0"
-              />
-              <span className="font-bold text-slate-700">Grant Administrator Role</span>
-            </label>
-
-            <div className="flex items-center justify-end space-x-2 pt-3 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => setShowAddUser(false)}
-                className="btn-secondary !text-xs"
-              >
-                Cancel
-              </button>
-              <button type="submit" className="btn-primary !text-xs">
-                Create User
-              </button>
-            </div>
-          </form>
         </div>
       )}
 
       {/* ================= MODAL: EDIT USER ================= */}
       {editUser && (
-        <div className="selection-floating-bar !fixed !inset-x-0 !top-1/4 !bottom-auto !max-w-md !flex-col !gap-4 !p-6 shadow-2xl bg-white">
-          <div className="flex justify-between items-center w-full pb-2 border-b border-slate-100">
-            <h3 className="text-sm font-bold text-slate-900">Edit User: @{editUser.username}</h3>
-            <button onClick={() => setEditUser(null)} className="text-slate-400 hover:text-slate-600">
-              <CloseIcon className="w-4 h-4" />
-            </button>
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full p-6 animate-scale-up">
+            <div className="flex justify-between items-center pb-3 border-b border-slate-100">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Edit User Profile</h3>
+                <p className="text-xs text-slate-400">@{editUser.username}</p>
+              </div>
+              <button onClick={() => setEditUser(null)} className="text-slate-400 hover:text-slate-600">
+                <CloseIcon className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateUser} className="space-y-4 pt-4 text-xs">
+              <div>
+                <label className="input-label">Full Name</label>
+                <input
+                  type="text"
+                  value={editFullName}
+                  onChange={(e) => setEditFullName(e.target.value)}
+                  className="input-field w-full text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="input-label">New Password (Leave blank to keep unchanged)</label>
+                <input
+                  type="password"
+                  value={editPassword}
+                  onChange={(e) => setEditPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="input-field w-full text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="input-label">Scrape Quota Limit (0 = Unlimited)</label>
+                <input
+                  type="number"
+                  value={editQuota}
+                  onChange={(e) => setNewQuota(e.target.value)}
+                  min="0"
+                  className="input-field w-full text-xs"
+                />
+              </div>
+
+              <div className="space-y-2 pt-1">
+                <label className="flex items-center space-x-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editResetUsage}
+                    onChange={(e) => setEditResetUsage(e.target.checked)}
+                    className="rounded border-slate-300 text-indigo-600 focus:ring-0 cursor-pointer"
+                  />
+                  <span className="font-semibold text-slate-700">Reset Scraped Count to 0</span>
+                </label>
+
+                <label className="flex items-center space-x-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editIsActive}
+                    onChange={(e) => setEditIsActive(e.target.checked)}
+                    className="rounded border-slate-300 text-indigo-600 focus:ring-0 cursor-pointer"
+                  />
+                  <span className="font-semibold text-slate-700">Account Active</span>
+                </label>
+
+                <label className="flex items-center space-x-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editIsAdmin}
+                    onChange={(e) => setEditIsAdmin(e.target.checked)}
+                    className="rounded border-slate-300 text-indigo-600 focus:ring-0 cursor-pointer"
+                  />
+                  <span className="font-semibold text-slate-700">Administrator Role</span>
+                </label>
+              </div>
+
+              <div className="flex items-center justify-end space-x-2 pt-4 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setEditUser(null)}
+                  className="btn-secondary !text-xs"
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn-primary !text-xs">
+                  Save Changes
+                </button>
+              </div>
+            </form>
           </div>
-
-          <form onSubmit={handleUpdateUser} className="space-y-3 w-full text-xs">
-            <div>
-              <label className="input-label">Full Name</label>
-              <input
-                type="text"
-                value={editFullName}
-                onChange={(e) => setEditFullName(e.target.value)}
-                className="input-field w-full text-xs"
-              />
-            </div>
-
-            <div>
-              <label className="input-label">New Password (Leave blank to keep current)</label>
-              <input
-                type="password"
-                value={editPassword}
-                onChange={(e) => setEditPassword(e.target.value)}
-                placeholder="••••••••"
-                className="input-field w-full text-xs"
-              />
-            </div>
-
-            <div>
-              <label className="input-label">Scrape Quota Limit (0 = Unlimited)</label>
-              <input
-                type="number"
-                value={editQuota}
-                onChange={(e) => setEditQuota(e.target.value)}
-                min="0"
-                className="input-field w-full text-xs"
-              />
-            </div>
-
-            <div className="space-y-1.5 pt-1">
-              <label className="flex items-center space-x-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={editResetUsage}
-                  onChange={(e) => setEditResetUsage(e.target.checked)}
-                  className="rounded border-slate-300 text-indigo-600 focus:ring-0"
-                />
-                <span>Reset Scraped Count Usage to 0</span>
-              </label>
-
-              <label className="flex items-center space-x-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={editIsActive}
-                  onChange={(e) => setEditIsActive(e.target.checked)}
-                  className="rounded border-slate-300 text-indigo-600 focus:ring-0"
-                />
-                <span>Account Active</span>
-              </label>
-
-              <label className="flex items-center space-x-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={editIsAdmin}
-                  onChange={(e) => setEditIsAdmin(e.target.checked)}
-                  className="rounded border-slate-300 text-indigo-600 focus:ring-0"
-                />
-                <span>Administrator Role</span>
-              </label>
-            </div>
-
-            <div className="flex items-center justify-end space-x-2 pt-3 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => setEditUser(null)}
-                className="btn-secondary !text-xs"
-              >
-                Cancel
-              </button>
-              <button type="submit" className="btn-primary !text-xs">
-                Save Changes
-              </button>
-            </div>
-          </form>
         </div>
       )}
     </div>

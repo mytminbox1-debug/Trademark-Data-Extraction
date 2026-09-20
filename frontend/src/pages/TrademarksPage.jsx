@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useEffect } from 'react'
 import {
   SearchIcon,
   FilterIcon,
@@ -9,12 +9,10 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   CloseIcon,
-  OfficeIcon,
   TrademarksIcon,
   DocumentIcon,
+  RefreshIcon,
 } from '../components/Icons'
-
-const JURISDICTION_OFFICES = ['Mumbai', 'Delhi', 'Kolkata', 'Chennai', 'Ahmedabad']
 
 export default function TrademarksPage({
   results = [],
@@ -24,77 +22,81 @@ export default function TrademarksPage({
   onExportPdfZip,
 }) {
   const [search, setSearch] = useState('')
-  const [selectedOffice, setSelectedOffice] = useState(initialFilters.office_location || '')
-  const [filterDrawerOpen, setFilterDrawerOpen] = useState(false)
+  const [filterClass, setFilterClass] = useState(initialFilters.class_number || '')
+  const [filterStatus, setFilterStatus] = useState(initialFilters.status || '')
   const [viewMode, setViewMode] = useState('table') // 'table' | 'grid'
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(50)
 
-  // Advanced filters
-  const [filterAppNo, setFilterAppNo] = useState('')
-  const [filterClass, setFilterClass] = useState('')
-  const [filterApplicant, setFilterApplicant] = useState('')
-  const [filterStatus, setFilterStatus] = useState('')
-
   // Selection state
   const [selectedIds, setSelectedIds] = useState(new Set())
 
-  // Reset page when search or filters change
-  function handleFilterChange(setter, value) {
-    setter(value)
-    setPage(1)
-  }
+  // Sync initial filters if updated from outside
+  useEffect(() => {
+    if (initialFilters.class_number !== undefined) {
+      setFilterClass(initialFilters.class_number || '')
+      setPage(1)
+    }
+    if (initialFilters.status !== undefined) {
+      setFilterStatus(initialFilters.status || '')
+      setPage(1)
+    }
+  }, [initialFilters])
+
+  // Compute dynamic lists from real data
+  const availableClasses = useMemo(() => {
+    const set = new Set()
+    results.forEach((item) => {
+      const cls = item['Class'] || item['Modal Class'] || item['class_number']
+      if (cls && String(cls).trim() && String(cls) !== 'Unknown') set.add(String(cls).trim())
+    })
+    return Array.from(set).sort((a, b) => Number(a) - Number(b))
+  }, [results])
+
+  const availableStatuses = useMemo(() => {
+    const set = new Set()
+    results.forEach((item) => {
+      const st = item['status'] || item['Status'] || item['Modal Status']
+      if (st && String(st).trim()) set.add(String(st).trim())
+    })
+    return Array.from(set).sort()
+  }, [results])
 
   function handleResetFilters() {
     setSearch('')
-    setSelectedOffice('')
-    setFilterAppNo('')
     setFilterClass('')
-    setFilterApplicant('')
     setFilterStatus('')
     setPage(1)
   }
 
-  const activeFilterCount = [
-    selectedOffice,
-    filterAppNo,
-    filterClass,
-    filterApplicant,
-    filterStatus,
-  ].filter(Boolean).length
+  const hasActiveFilters = Boolean(search.trim() || filterClass || filterStatus)
 
   // Filtered dataset
   const filteredResults = useMemo(() => {
     return results.filter((item) => {
       const appNo = String(item['Application Number'] || item['application_number'] || '').toLowerCase()
-      const wordMark = String(item['Word Mark'] || item['trademark_name'] || item['Trademark Name'] || '').toLowerCase()
-      const applicant = String(item['Proprietor Name'] || item['Applicant Name'] || item['applicant_name'] || '').toLowerCase()
-      const cls = String(item['Class'] || item['class_number'] || '').toLowerCase()
-      const status = String(item['Status'] || item['status'] || '').toLowerCase()
-      const office = String(item['State/Jurisdiction'] || item['Jurisdiction'] || item['office_location'] || '').toLowerCase()
-      const goods = String(item['Goods & Services Details'] || item['Goods and Services'] || item['goods_services'] || '').toLowerCase()
+      const wordMark = String(item['TM Applied For'] || item['Modal Word Mark'] || item['Word Mark'] || item['trademark_name'] || item['Trademark Name'] || '').toLowerCase()
+      const applicant = String(item['Applicant Name'] || item['Proprietor Name'] || item['Modal Proprietor Name'] || item['applicant_name'] || '').toLowerCase()
+      const cls = String(item['Class'] || item['Modal Class'] || item['class_number'] || '').toLowerCase()
+      const status = String(item['status'] || item['Status'] || item['Modal Status'] || '').toLowerCase()
+      const goods = String(item['Modal Goods & Service Details'] || item['Goods & Services Details'] || item['Goods and Services'] || item['goods_services'] || item['User Detail'] || '').toLowerCase()
 
       // Universal search
-      if (search) {
-        const q = search.toLowerCase()
-        const matches = appNo.includes(q) || wordMark.includes(q) || applicant.includes(q) || goods.includes(q)
+      if (search.trim()) {
+        const q = search.trim().toLowerCase()
+        const matches = appNo.includes(q) || wordMark.includes(q) || applicant.includes(q) || goods.includes(q) || cls.includes(q)
         if (!matches) return false
       }
 
-      // Office
-      if (selectedOffice) {
-        if (!office.includes(selectedOffice.toLowerCase())) return false
-      }
-
-      // Advanced filters
-      if (filterAppNo && !appNo.includes(filterAppNo.toLowerCase())) return false
+      // Class Filter
       if (filterClass && cls !== filterClass.toLowerCase()) return false
-      if (filterApplicant && !applicant.includes(filterApplicant.toLowerCase())) return false
+
+      // Status Filter
       if (filterStatus && !status.includes(filterStatus.toLowerCase())) return false
 
       return true
     })
-  }, [results, search, selectedOffice, filterAppNo, filterClass, filterApplicant, filterStatus])
+  }, [results, search, filterClass, filterStatus])
 
   // Pagination calculation
   const totalPages = Math.max(1, Math.ceil(filteredResults.length / pageSize))
@@ -120,18 +122,18 @@ export default function TrademarksPage({
   }
 
   return (
-    <div className="page-container">
+    <div className="page-container space-y-5">
       {/* ================= PAGE HEADER & TOOLBAR ================= */}
       <div className="page-header-row">
         <div>
           <div className="flex items-center space-x-2">
             <h1 className="page-title">Registered Trademarks Registry</h1>
             <span className="badge badge-info text-xs font-bold">
-              {filteredResults.length.toLocaleString()} Records
+              {filteredResults.length.toLocaleString()} of {results.length.toLocaleString()} Records
             </span>
           </div>
           <p className="page-subtitle">
-            Search, filter, and inspect intellectual property applications with full document records.
+            Search, inspect, and export officially scraped trademark records and documents.
           </p>
         </div>
 
@@ -179,8 +181,8 @@ export default function TrademarksPage({
           {/* Export Excel */}
           <button
             onClick={() => onExportExcel(Array.from(selectedIds))}
-            className="btn-secondary text-xs flex items-center space-x-1.5"
-            title="Export filtered records to Excel"
+            className="btn-secondary text-xs flex items-center space-x-1.5 font-bold text-emerald-700 hover:bg-emerald-50 border-emerald-200"
+            title="Export to Excel spreadsheet"
           >
             <ExcelIcon className="w-4 h-4 text-emerald-600" />
             <span>Excel</span>
@@ -189,154 +191,96 @@ export default function TrademarksPage({
           {/* Export PDF ZIP */}
           <button
             onClick={() => onExportPdfZip(Array.from(selectedIds))}
-            className="btn-secondary text-xs flex items-center space-x-1.5"
-            title="Export all PDFs in structured ZIP"
+            className="btn-secondary text-xs flex items-center space-x-1.5 font-bold text-rose-700 hover:bg-rose-50 border-rose-200"
+            title="Export PDF documents archive"
           >
             <PdfIcon className="w-4 h-4 text-rose-600" />
             <span>PDF ZIP</span>
           </button>
-
-          {/* Filter Drawer Toggle */}
-          <button
-            onClick={() => setFilterDrawerOpen(!filterDrawerOpen)}
-            className={`btn-secondary text-xs flex items-center space-x-1.5 ${
-              filterDrawerOpen || activeFilterCount > 0 ? 'border-indigo-500 text-indigo-700 bg-indigo-50/50' : ''
-            }`}
-          >
-            <FilterIcon className="w-4 h-4" />
-            <span>Filters</span>
-            {activeFilterCount > 0 && (
-              <span className="w-4 h-4 rounded-full bg-indigo-600 text-white text-[10px] flex items-center justify-center font-bold">
-                {activeFilterCount}
-              </span>
-            )}
-          </button>
         </div>
       </div>
 
-      {/* ================= SEARCH & JURISDICTION BAR ================= */}
-      <div className="card !p-4 space-y-3">
-        {/* Universal Search Bar */}
-        <div className="relative">
-          <SearchIcon className="absolute left-4 top-3.5 w-4 h-4 text-slate-400" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => handleFilterChange(setSearch, e.target.value)}
-            placeholder="Search by trademark name, word mark, applicant name, application number, or goods & services..."
-            className="input-field !pl-11 w-full text-sm font-medium"
-          />
-          {search && (
-            <button
-              onClick={() => handleFilterChange(setSearch, '')}
-              className="absolute right-3.5 top-3.5 text-slate-400 hover:text-slate-600"
-            >
-              <CloseIcon className="w-4 h-4" />
-            </button>
-          )}
-        </div>
-
-        {/* Office Jurisdiction Quick Chips */}
-        <div className="flex flex-wrap items-center gap-1.5 pt-1 text-xs">
-          <span className="text-slate-400 font-semibold mr-1 flex items-center space-x-1">
-            <OfficeIcon className="w-3.5 h-3.5" />
-            <span>Jurisdiction:</span>
-          </span>
-          <button
-            onClick={() => handleFilterChange(setSelectedOffice, '')}
-            className={`px-3 py-1 rounded-lg font-semibold transition-all ${
-              !selectedOffice ? 'bg-slate-900 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-          >
-            All Offices
-          </button>
-          {JURISDICTION_OFFICES.map((office) => (
-            <button
-              key={office}
-              onClick={() => handleFilterChange(setSelectedOffice, selectedOffice === office ? '' : office)}
-              className={`px-3 py-1 rounded-lg font-semibold transition-all ${
-                selectedOffice === office
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-              }`}
-            >
-              {office}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* ================= ADVANCED FILTERS DRAWER ================= */}
-      {filterDrawerOpen && (
-        <div className="card !p-5 bg-slate-50/80 border border-slate-200 animate-slide-down">
-          <div className="flex justify-between items-center mb-4">
-            <h3 className="text-sm font-bold text-slate-900 flex items-center space-x-2">
-              <FilterIcon className="w-4 h-4 text-indigo-600" />
-              <span>Refine Search &amp; Filter Parameters</span>
-            </h3>
-            {activeFilterCount > 0 && (
+      {/* ================= SEARCH & REAL FILTER CONTROLS ================= */}
+      <div className="card !p-3.5 bg-white border border-slate-200 shadow-xs">
+        <div className="flex flex-col md:flex-row items-stretch md:items-center gap-3">
+          {/* Universal Search */}
+          <div className="relative flex-1">
+            <SearchIcon className="absolute left-3.5 top-3 w-4 h-4 text-slate-400" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value)
+                setPage(1)
+              }}
+              placeholder="Search by trademark name, applicant, application #, or class..."
+              className="input-field !pl-10 w-full text-xs"
+            />
+            {search && (
               <button
-                onClick={handleResetFilters}
-                className="text-xs text-rose-600 hover:text-rose-700 font-bold flex items-center space-x-1"
+                onClick={() => setSearch('')}
+                className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600"
               >
-                <CloseIcon className="w-3.5 h-3.5" />
-                <span>Reset All Filters</span>
+                <CloseIcon className="w-4 h-4" />
               </button>
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Application Number</label>
-              <input
-                type="text"
-                value={filterAppNo}
-                onChange={(e) => handleFilterChange(setFilterAppNo, e.target.value)}
-                placeholder="e.g. 5824901"
-                className="input-field w-full text-xs"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Class Number (1 - 45)</label>
-              <input
-                type="text"
-                value={filterClass}
-                onChange={(e) => handleFilterChange(setFilterClass, e.target.value)}
-                placeholder="e.g. 5, 9, 30, 35, 42"
-                className="input-field w-full text-xs"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Applicant / Proprietor Name</label>
-              <input
-                type="text"
-                value={filterApplicant}
-                onChange={(e) => handleFilterChange(setFilterApplicant, e.target.value)}
-                placeholder="Company or individual name"
-                className="input-field w-full text-xs"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Registration Status</label>
+          {/* Dynamic Class Filter */}
+          {availableClasses.length > 0 && (
+            <div className="w-full md:w-44">
               <select
-                value={filterStatus}
-                onChange={(e) => handleFilterChange(setFilterStatus, e.target.value)}
-                className="input-field w-full text-xs"
+                value={filterClass}
+                onChange={(e) => {
+                  setFilterClass(e.target.value)
+                  setPage(1)
+                }}
+                className="input-field w-full text-xs font-semibold"
               >
-                <option value="">All Statuses</option>
-                <option value="Registered">Registered</option>
-                <option value="Pending">Pending</option>
-                <option value="Opposed">Opposed</option>
-                <option value="Objected">Objected</option>
-                <option value="Abandoned">Abandoned</option>
+                <option value="">All Classes ({availableClasses.length})</option>
+                {availableClasses.map((cls) => (
+                  <option key={cls} value={cls}>
+                    Class {cls}
+                  </option>
+                ))}
               </select>
             </div>
-          </div>
+          )}
+
+          {/* Dynamic Status Filter */}
+          {availableStatuses.length > 0 && (
+            <div className="w-full md:w-48">
+              <select
+                value={filterStatus}
+                onChange={(e) => {
+                  setFilterStatus(e.target.value)
+                  setPage(1)
+                }}
+                className="input-field w-full text-xs font-semibold"
+              >
+                <option value="">All Statuses ({availableStatuses.length})</option>
+                {availableStatuses.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {/* Clear Filters button */}
+          {hasActiveFilters && (
+            <button
+              onClick={handleResetFilters}
+              className="btn-secondary text-xs !py-2 px-3 text-rose-600 border-rose-200 hover:bg-rose-50 flex items-center justify-center space-x-1 shrink-0 font-bold"
+              title="Reset all filters"
+            >
+              <CloseIcon className="w-3.5 h-3.5" />
+              <span>Clear</span>
+            </button>
+          )}
         </div>
-      )}
+      </div>
 
       {/* ================= SELECTED ITEMS FLOATING BAR ================= */}
       {selectedIds.size > 0 && (
@@ -365,7 +309,7 @@ export default function TrademarksPage({
       )}
 
       {/* ================= TABLE VIEW ================= */}
-      {viewMode === 'table' ? (
+      {viewMode === 'table' && filteredResults.length > 0 && (
         <div className="card !p-0 overflow-hidden shadow-card border border-slate-200/90 rounded-2xl bg-white">
           <div className="table-responsive">
             <table className="data-table">
@@ -379,26 +323,26 @@ export default function TrademarksPage({
                       className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
                     />
                   </th>
-                  <th>App No &amp; Filing</th>
-                  <th className="min-w-[220px]">Trademark Name</th>
+                  <th>App No &amp; Date</th>
+                  <th className="min-w-[200px]">Trademark Name</th>
                   <th className="text-center">Class</th>
                   <th className="min-w-[200px]">Applicant &amp; Proprietor</th>
-                  <th>Office &amp; Jurisdiction</th>
                   <th>Status</th>
                   <th className="min-w-[220px]">Goods &amp; Services</th>
+                  <th className="text-center">Docs</th>
                   <th className="text-right">Action</th>
                 </tr>
               </thead>
               <tbody>
                 {paginatedData.map((item, idx) => {
                   const appNo = String(item['Application Number'] || item['application_number'] || idx)
-                  const wordMark = item['Word Mark'] || item['trademark_name'] || item['Trademark Name'] || 'Unnamed Mark'
-                  const cls = item['Class'] || item['class_number']
-                  const applicant = item['Proprietor Name'] || item['Applicant Name'] || item['applicant_name'] || 'N/A'
-                  const office = item['State/Jurisdiction'] || item['Jurisdiction'] || item['office_location'] || 'Mumbai'
-                  const status = item['Status'] || item['status'] || 'Indexed'
-                  const filingDate = item['Application Date'] || item['filing_date']
-                  const goods = item['Goods & Services Details'] || item['Goods and Services'] || item['goods_services']
+                  const wordMark = item['TM Applied For'] || item['Modal Word Mark'] || item['Word Mark'] || item['trademark_name'] || item['Trademark Name'] || 'Unnamed Mark'
+                  const cls = item['Class'] || item['Modal Class'] || item['class_number']
+                  const applicant = item['Applicant Name'] || item['Proprietor Name'] || item['Modal Proprietor Name'] || item['applicant_name'] || 'N/A'
+                  const status = item['status'] || item['Status'] || item['Modal Status'] || 'Under Examination'
+                  const filingDate = item['Filing Date'] || item['Date of Application'] || item['Modal Date of Application'] || item['Application Date'] || item['filing_date']
+                  const goods = item['Modal Goods & Service Details'] || item['Goods & Services Details'] || item['Goods and Services'] || item['goods_services'] || item['User Detail']
+                  const docs = Array.isArray(item['Document Info']) ? item['Document Info'] : []
                   const isSelected = selectedIds.has(appNo)
 
                   return (
@@ -452,13 +396,6 @@ export default function TrademarksPage({
                         </div>
                       </td>
 
-                      {/* Office */}
-                      <td className="whitespace-nowrap">
-                        <span className="badge badge-warning text-[11px] font-bold">
-                          {office}
-                        </span>
-                      </td>
-
                       {/* Status */}
                       <td className="whitespace-nowrap">
                         <span
@@ -485,6 +422,17 @@ export default function TrademarksPage({
                         )}
                       </td>
 
+                      {/* Documents count */}
+                      <td className="text-center whitespace-nowrap">
+                        {docs.length > 0 ? (
+                          <span className="badge badge-success text-[10px] font-bold">
+                            {docs.length} PDF{docs.length > 1 ? 's' : ''}
+                          </span>
+                        ) : (
+                          <span className="text-slate-300 text-[11px]">0</span>
+                        )}
+                      </td>
+
                       {/* Action */}
                       <td className="text-right whitespace-nowrap">
                         <button
@@ -501,18 +449,20 @@ export default function TrademarksPage({
             </table>
           </div>
         </div>
-      ) : (
-        /* ================= GRID VIEW ================= */
+      )}
+
+      {/* ================= GRID VIEW ================= */}
+      {viewMode === 'grid' && filteredResults.length > 0 && (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {paginatedData.map((item, idx) => {
             const appNo = String(item['Application Number'] || item['application_number'] || idx)
-            const wordMark = item['Word Mark'] || item['trademark_name'] || item['Trademark Name'] || 'Unnamed Mark'
-            const cls = item['Class'] || item['class_number']
-            const applicant = item['Proprietor Name'] || item['Applicant Name'] || item['applicant_name'] || 'N/A'
-            const office = item['State/Jurisdiction'] || item['Jurisdiction'] || item['office_location'] || 'Mumbai'
-            const status = item['Status'] || item['status'] || 'Indexed'
-            const filingDate = item['Application Date'] || item['filing_date']
-            const goods = item['Goods & Services Details'] || item['Goods and Services'] || item['goods_services']
+            const wordMark = item['TM Applied For'] || item['Modal Word Mark'] || item['Word Mark'] || item['trademark_name'] || item['Trademark Name'] || 'Unnamed Mark'
+            const cls = item['Class'] || item['Modal Class'] || item['class_number']
+            const applicant = item['Applicant Name'] || item['Proprietor Name'] || item['Modal Proprietor Name'] || item['applicant_name'] || 'N/A'
+            const status = item['status'] || item['Status'] || item['Modal Status'] || 'Under Examination'
+            const filingDate = item['Filing Date'] || item['Date of Application'] || item['Modal Date of Application'] || item['Application Date'] || item['filing_date']
+            const goods = item['Modal Goods & Service Details'] || item['Goods & Services Details'] || item['Goods and Services'] || item['goods_services'] || item['User Detail']
+            const docs = Array.isArray(item['Document Info']) ? item['Document Info'] : []
 
             return (
               <div
@@ -524,7 +474,9 @@ export default function TrademarksPage({
                   <span className="font-mono text-xs font-bold text-slate-500">#{appNo}</span>
                   <div className="flex items-center space-x-1">
                     {cls && <span className="badge badge-info text-[10px]">Class {cls}</span>}
-                    <span className="badge badge-warning text-[10px]">{office}</span>
+                    {docs.length > 0 && (
+                      <span className="badge badge-success text-[10px]">{docs.length} PDFs</span>
+                    )}
                   </div>
                 </div>
 
@@ -560,17 +512,21 @@ export default function TrademarksPage({
         </div>
       )}
 
-      {/* Empty State */}
+      {/* ================= EMPTY STATE ================= */}
       {filteredResults.length === 0 && (
-        <div className="card text-center py-16 space-y-3">
+        <div className="card text-center py-16 space-y-3 bg-white border border-slate-200 rounded-2xl">
           <TrademarksIcon className="w-12 h-12 text-slate-300 mx-auto" />
-          <h3 className="text-base font-bold text-slate-800">No trademarks found</h3>
+          <h3 className="text-base font-bold text-slate-800">
+            {results.length === 0 ? 'No trademarks in database yet' : 'No trademarks match your filters'}
+          </h3>
           <p className="text-xs text-slate-500 max-w-md mx-auto">
-            No trademark records match your search or filter criteria. Try clearing search filters.
+            {results.length === 0
+              ? 'Enter application numbers or upload an Excel list in Scraper Control to start extracting trademarks.'
+              : 'Try searching for different keywords, or clear your active filters to view all stored records.'}
           </p>
-          {activeFilterCount > 0 && (
-            <button onClick={handleResetFilters} className="btn-primary !text-xs mt-2">
-              Clear All Filters
+          {hasActiveFilters && (
+            <button onClick={handleResetFilters} className="btn-primary !text-xs mt-3">
+              Clear All Filters &amp; Show All ({results.length} Records)
             </button>
           )}
         </div>

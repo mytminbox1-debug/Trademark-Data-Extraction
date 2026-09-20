@@ -25,20 +25,18 @@ export default function TrademarkDetailPage({
   }
 
   const appNo = String(trademark['Application Number'] || trademark['application_number'] || 'N/A')
-  const wordMark = trademark['Word Mark'] || trademark['trademark_name'] || trademark['Trademark Name'] || 'Trademark Application'
-  const cls = trademark['Class'] || trademark['class_number']
-  const status = trademark['Status'] || trademark['status'] || 'Active'
-  const office = trademark['State/Jurisdiction'] || trademark['Jurisdiction'] || trademark['office_location'] || 'Mumbai'
-  const filingDate = trademark['Application Date'] || trademark['filing_date']
-  const validUpto = trademark['Valid Upto/ Renewal Date'] || trademark['valid_upto']
-  const proprietor = trademark['Proprietor Name'] || trademark['Applicant Name'] || trademark['applicant_name'] || 'N/A'
-  const address = trademark['Proprietor Address'] || trademark['Address'] || trademark['address'] || 'N/A'
-  const goods = trademark['Goods & Services Details'] || trademark['Goods and Services'] || trademark['goods_services']
+  const wordMark = trademark['TM Applied For'] || trademark['Modal Word Mark'] || trademark['Word Mark'] || trademark['trademark_name'] || trademark['Trademark Name'] || 'Trademark Application'
+  const cls = trademark['Class'] || trademark['Modal Class'] || trademark['class_number']
+  const status = trademark['status'] || trademark['Status'] || trademark['Modal Status'] || 'Under Examination'
+  const filingDate = trademark['Filing Date'] || trademark['Date of Application'] || trademark['Modal Date of Application'] || trademark['Application Date'] || trademark['filing_date']
+  const validUpto = trademark['Valid Upto'] || trademark['Modal Valid Upto'] || trademark['Valid Upto/ Renewal Date'] || trademark['valid_upto']
+  const proprietor = trademark['Applicant Name'] || trademark['Proprietor Name'] || trademark['Modal Proprietor Name'] || trademark['applicant_name'] || 'N/A'
+  const address = trademark['Modal Address'] || trademark['Proprietor Address'] || trademark['Address'] || trademark['address'] || 'N/A'
+  const goods = trademark['Modal Goods & Service Details'] || trademark['Goods & Services Details'] || trademark['Goods and Services'] || trademark['goods_services'] || trademark['User Detail']
   const attorney = trademark['Agent Name'] || trademark['Attorney'] || trademark['agent_name'] || 'Self / Direct Filing'
-  const journalNo = trademark['Journal No'] || trademark['journal_number']
-  const journalDate = trademark['Journal Date'] || trademark['journal_date']
-  const usedSince = trademark['Used Since'] || trademark['user_detail'] || trademark['used_since']
-  const viennaCode = trademark['Vienna Code'] || trademark['vienna_code']
+  const filingMode = trademark['Filing Mode'] || trademark['Modal Filing Mode'] || 'e-Filing'
+  const tmType = trademark['TM Type'] || trademark['Modal TM Type'] || 'Device / Word'
+  const usedSince = trademark['User Detail'] || trademark['Used Since'] || trademark['used_since']
 
   // Parse attached documents if available
   let documents = []
