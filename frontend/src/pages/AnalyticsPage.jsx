@@ -84,7 +84,7 @@ export default function AnalyticsPage({ results = [], onNavigate }) {
         </div>
 
         <div className="p-4 bg-white rounded-2xl border border-slate-200 shadow-xs">
-          <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Primary Status</span>
+          <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Top Status</span>
           <p className="text-xl font-extrabold text-emerald-600 mt-1 truncate" title={topStatus}>{topStatus}</p>
         </div>
 
@@ -111,7 +111,6 @@ export default function AnalyticsPage({ results = [], onNavigate }) {
             <div className="space-y-3">
               {sortedClasses.slice(0, 10).map(([cls, count]) => {
                 const percent = Math.round((count / (total || 1)) * 100)
-                const widthPercent = Math.max(8, Math.round((count / maxClassCount) * 100))
 
                 return (
                   <div
@@ -124,7 +123,6 @@ export default function AnalyticsPage({ results = [], onNavigate }) {
                         <span className="badge badge-info text-[11px] font-bold">Class {cls}</span>
                         <span className="text-slate-500">({count} record{count > 1 ? 's' : ''})</span>
                       </span>
-                      <span className="font-mono text-indigo-600 font-bold">{percent}%</span>
                     </div>
                     <div className="class-bar-track">
                       <div
@@ -178,7 +176,6 @@ export default function AnalyticsPage({ results = [], onNavigate }) {
                         </span>
                         <span className="text-slate-500">({count} filing{count > 1 ? 's' : ''})</span>
                       </span>
-                      <span className="font-mono text-slate-700 font-bold">{percent}%</span>
                     </div>
                     <div className="class-bar-track">
                       <div

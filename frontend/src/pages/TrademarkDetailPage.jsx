@@ -1,18 +1,14 @@
 import React from 'react'
 import {
   ChevronLeftIcon,
-  DocumentIcon,
-  PdfIcon,
-  OfficeIcon,
   CheckIcon,
-  ExportIcon,
   TrademarksIcon,
+  OfficeIcon,
 } from '../components/Icons'
 
 export default function TrademarkDetailPage({
   trademark,
   onBack,
-  onExportSingleZip,
 }) {
   if (!trademark) {
     return (
@@ -41,19 +37,6 @@ export default function TrademarkDetailPage({
   const usedSince = trademark['User Detail'] || trademark['Used Since'] || trademark['used_since'] || 'Proposed to be used'
   const publication = trademark['Publication Details'] || trademark['Modal Publication Details']
 
-  // Parse attached documents if available
-  let documents = []
-  const docRaw = trademark['Document Info'] || trademark['documents'] || trademark['Attached Documents']
-  if (Array.isArray(docRaw)) {
-    documents = docRaw
-  } else if (typeof docRaw === 'string' && docRaw.trim().startsWith('[')) {
-    try {
-      documents = JSON.parse(docRaw)
-    } catch {
-      documents = []
-    }
-  }
-
   // Find all other modal / extra keys dynamically
   const extraFields = Object.entries(trademark).filter(([key, val]) => {
     if (!val || typeof val === 'object') return false
@@ -79,44 +62,50 @@ export default function TrademarkDetailPage({
       </button>
 
       {/* ================= HERO DETAIL HEADER ================= */}
-      <div className="card bg-gradient-to-r from-slate-950 via-slate-900 to-indigo-950 text-white border-0 shadow-xl !p-6 rounded-2xl">
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-          <div>
-            <div className="flex flex-wrap items-center gap-2 mb-2">
-              <span className="font-mono text-xs font-bold bg-indigo-500/20 text-indigo-300 px-2.5 py-1 rounded-lg border border-indigo-500/30">
-                Application #{appNo}
+      <div
+        className="rounded-2xl p-6 sm:p-7 shadow-xl border border-slate-800 relative overflow-hidden"
+        style={{
+          background: 'linear-gradient(135deg, #090d16 0%, #151c33 50%, #0c1020 100%)',
+          color: '#ffffff',
+        }}
+      >
+        <div className="relative z-10 space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-mono text-xs font-bold bg-indigo-500/25 text-indigo-300 px-3 py-1 rounded-lg border border-indigo-500/40">
+              Application #{appNo}
+            </span>
+            {cls && (
+              <span className="badge badge-info text-xs font-bold !bg-indigo-900/60 !text-indigo-200 !border-indigo-700">
+                Class {cls}
               </span>
-              {cls && (
-                <span className="badge badge-info text-xs font-bold">
-                  Class {cls}
-                </span>
-              )}
-              <span
-                className={`badge ${
-                  status.toLowerCase().includes('reg')
-                    ? 'badge-success'
-                    : status.toLowerCase().includes('opp') || status.toLowerCase().includes('obj')
-                    ? 'badge-error'
-                    : 'badge-info'
-                } text-xs font-bold`}
-              >
-                {status}
+            )}
+            <span
+              className={`badge ${
+                status.toLowerCase().includes('reg')
+                  ? 'badge-success'
+                  : status.toLowerCase().includes('opp') || status.toLowerCase().includes('obj')
+                  ? 'badge-error'
+                  : 'badge-info'
+              } text-xs font-bold`}
+            >
+              ● {status}
+            </span>
+            {filingDate && (
+              <span className="text-xs text-slate-400 font-medium ml-1">
+                Filed on {filingDate}
               </span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
-              {wordMark}
-            </h1>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={() => onExportSingleZip(appNo)}
-              className="btn-primary !bg-indigo-600 hover:!bg-indigo-500 text-xs flex items-center space-x-1.5 shadow-glow"
-            >
-              <PdfIcon className="w-4 h-4" />
-              <span>Download Documents ZIP</span>
-            </button>
-          </div>
+          <h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-white tracking-tight leading-tight">
+            {wordMark}
+          </h1>
+
+          {proprietor && proprietor !== 'N/A' && (
+            <p className="text-xs sm:text-sm text-slate-300 font-medium">
+              <span className="text-slate-400">Applicant / Proprietor:</span> {proprietor}
+            </p>
+          )}
         </div>
       </div>
 
@@ -157,7 +146,7 @@ export default function TrademarkDetailPage({
           <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
             User / Used Since
           </span>
-          <p className="text-sm font-bold text-slate-800 mt-1">
+          <p className="text-sm font-bold text-slate-800 mt-1 truncate" title={usedSince}>
             {usedSince}
           </p>
         </div>
@@ -241,69 +230,6 @@ export default function TrademarkDetailPage({
         </div>
       </div>
 
-      {/* ================= ATTACHED DOCUMENTS & PDF FILES ================= */}
-      <div className="card space-y-4 bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
-        <div className="card-header pb-3 border-b border-slate-100 flex items-center justify-between">
-          <div className="flex items-center space-x-2">
-            <PdfIcon className="w-5 h-5 text-rose-600" />
-            <div>
-              <h3 className="card-title text-base">Attached Documents &amp; PDF Vault ({documents.length})</h3>
-              <p className="card-desc text-xs">Official PDF documents and gazette downloads for Application #{appNo}</p>
-            </div>
-          </div>
-          <button
-            onClick={() => onExportSingleZip(appNo)}
-            className="btn-secondary !text-xs !py-1 !px-3 font-bold text-rose-700 border-rose-200 hover:bg-rose-50"
-          >
-            Download All ZIP
-          </button>
-        </div>
-
-        {documents.length > 0 ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-            {documents.map((doc, dIdx) => {
-              const docName = typeof doc === 'string' ? doc : doc.filename || doc.name || `Document_${dIdx + 1}.pdf`
-              const docTitle = typeof doc === 'object' && doc.title ? doc.title : docName.replace(/\.pdf$/i, '')
-              const docUrl = `/api/download/pdf/${appNo}/${encodeURIComponent(docName)}`
-
-              return (
-                <div key={dIdx} className="p-3.5 bg-slate-50/80 hover:bg-slate-50 rounded-xl border border-slate-200/80 flex items-center justify-between transition-all">
-                  <div className="flex items-center space-x-2.5 overflow-hidden">
-                    <div className="p-2 rounded-lg bg-rose-50 text-rose-600 shrink-0">
-                      <PdfIcon className="w-4 h-4" />
-                    </div>
-                    <div className="overflow-hidden">
-                      <p className="text-xs font-bold text-slate-900 truncate" title={docTitle}>
-                        {docTitle}
-                      </p>
-                      <span className="text-[10px] text-slate-400 block font-mono truncate">{docName}</span>
-                    </div>
-                  </div>
-                  <a
-                    href={docUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="btn-secondary !py-1 !px-2.5 !text-[11px] font-bold shrink-0 ml-2 text-rose-600 hover:bg-rose-50 border-rose-200"
-                  >
-                    View PDF
-                  </a>
-                </div>
-              )
-            })}
-          </div>
-        ) : (
-          <div className="p-6 bg-slate-50 rounded-xl text-center text-xs text-slate-500">
-            <p className="mb-2">Document files downloaded during scrape are stored in the local vault.</p>
-            <button
-              onClick={() => onExportSingleZip(appNo)}
-              className="btn-primary !text-xs"
-            >
-              Export Application Documents (#{appNo})
-            </button>
-          </div>
-        )}
-      </div>
-
       {/* ================= ALL EXTRA EXTRACTED METADATA ================= */}
       {extraFields.length > 0 && (
         <div className="card space-y-4 bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
@@ -314,9 +240,9 @@ export default function TrademarkDetailPage({
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
             {extraFields.map(([k, v]) => (
-              <div key={k} className="p-2.5 bg-slate-50 rounded-xl border border-slate-100 flex flex-col justify-between">
+              <div key={k} className="p-3 bg-slate-50 rounded-xl border border-slate-100 flex flex-col justify-between">
                 <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">{k}</span>
-                <span className="font-semibold text-slate-900 mt-0.5 break-words">{String(v)}</span>
+                <span className="font-semibold text-slate-900 mt-1 break-words">{String(v)}</span>
               </div>
             ))}
           </div>

@@ -259,6 +259,15 @@ export function TerminalIcon({ className = "w-5 h-5", width = "1.25em", height =
   )
 }
 
+export function EyeIcon({ className = "w-5 h-5", width = "1em", height = "1em", ...props }) {
+  return (
+    <svg className={className} width={width} height={height} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+      <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  )
+}
+
 export function ShieldCheckIcon({ className = "w-5 h-5", width = "1.25em", height = "1.25em", ...props }) {
   return (
     <svg className={className} width={width} height={height} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>

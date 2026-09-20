@@ -1,12 +1,11 @@
 import React, { useState, useMemo } from 'react'
 import {
-  ExportIcon,
-  ExcelIcon,
   PdfIcon,
+  ExcelIcon,
   DocumentIcon,
-  CheckIcon,
   SearchIcon,
   CloseIcon,
+  EyeIcon,
   ChevronRightIcon,
 } from '../components/Icons'
 
@@ -18,7 +17,6 @@ export default function ExportsPage({
   onExportPdfZip,
 }) {
   const totalRecords = results.length
-  const pdfCount = scraperStatus?.pdf_count || 0
   const [docSearch, setDocSearch] = useState('')
   const [selectedAppFilter, setSelectedAppFilter] = useState('')
   const [selectedDocIds, setSelectedDocIds] = useState(new Set())
@@ -104,7 +102,6 @@ export default function ExportsPage({
   }
 
   function handleDownloadSelectedZip() {
-    // Extract unique application numbers from selected docs
     const selectedApps = Array.from(
       new Set(
         allDocuments
@@ -125,107 +122,37 @@ export default function ExportsPage({
       <div className="page-header-row">
         <div>
           <div className="flex items-center space-x-2">
-            <h1 className="page-title">Document Vault &amp; Export Center</h1>
+            <h1 className="page-title">Document Vault</h1>
             <span className="badge badge-info text-xs font-bold">
-              {allDocuments.length.toLocaleString()} Total PDF Documents
+              {allDocuments.length.toLocaleString()} Total Documents
             </span>
           </div>
           <p className="page-subtitle">
-            Browse, inspect, and download official IP India PDF files individually or in bulk structured ZIP packages.
+            Inspect, view, and download official IP India PDF files and document archives.
           </p>
         </div>
-      </div>
 
-      {/* ================= EXPORT FORMAT CARDS ================= */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        {/* Excel Spreadsheet */}
-        <div className="card card-hover flex flex-col justify-between space-y-4 border-emerald-100 bg-white shadow-xs rounded-2xl p-5">
-          <div>
-            <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mb-3 shadow-xs">
-              <ExcelIcon className="w-6 h-6" />
-            </div>
-            <h3 className="text-base font-extrabold text-slate-900">
-              Excel Spreadsheet (.xlsx)
-            </h3>
-            <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-              Standardized Excel file including Application Number, Word Mark, Class, Filing Date, Renewal, Proprietor, Legal Address, Jurisdiction, and Goods &amp; Services.
-            </p>
-          </div>
+        {/* Top Quick Actions */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            onClick={() => onExportExcel()}
+            disabled={totalRecords === 0}
+            className="btn-secondary text-xs flex items-center space-x-1.5 font-bold text-emerald-700 hover:bg-emerald-50 border-emerald-200"
+            title="Export Excel spreadsheet"
+          >
+            <ExcelIcon className="w-4 h-4 text-emerald-600" />
+            <span>Excel Export</span>
+          </button>
 
-          <div className="space-y-3 pt-3 border-t border-slate-100">
-            <div className="flex items-center justify-between text-xs text-slate-600">
-              <span>Included Records:</span>
-              <span className="font-extrabold text-slate-900">{totalRecords.toLocaleString()}</span>
-            </div>
-            <button
-              onClick={() => onExportExcel()}
-              disabled={totalRecords === 0}
-              className="btn-primary w-full text-xs flex items-center justify-center space-x-1.5 !bg-emerald-600 hover:!bg-emerald-700"
-            >
-              <ExcelIcon className="w-4 h-4" />
-              <span>Download Excel Sheet</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Structured PDF Document ZIP */}
-        <div className="card card-hover flex flex-col justify-between space-y-4 border-rose-100 bg-white shadow-xs rounded-2xl p-5">
-          <div>
-            <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mb-3 shadow-xs">
-              <PdfIcon className="w-6 h-6" />
-            </div>
-            <h3 className="text-base font-extrabold text-slate-900">
-              PDF Documents Archive (.zip)
-            </h3>
-            <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-              Structured ZIP file containing all downloaded official PDF gazettes, examination reports, and application forms organized into subfolders per application number.
-            </p>
-          </div>
-
-          <div className="space-y-3 pt-3 border-t border-slate-100">
-            <div className="flex items-center justify-between text-xs text-slate-600">
-              <span>PDF Files in Vault:</span>
-              <span className="font-extrabold text-slate-900">{allDocuments.length.toLocaleString()}</span>
-            </div>
-            <button
-              onClick={() => onExportPdfZip()}
-              disabled={allDocuments.length === 0}
-              className="btn-primary w-full text-xs flex items-center justify-center space-x-1.5 !bg-rose-600 hover:!bg-rose-700"
-            >
-              <PdfIcon className="w-4 h-4" />
-              <span>Download PDF ZIP Archive</span>
-            </button>
-          </div>
-        </div>
-
-        {/* JSON Dataset */}
-        <div className="card card-hover flex flex-col justify-between space-y-4 border-indigo-100 bg-white shadow-xs rounded-2xl p-5">
-          <div>
-            <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mb-3 shadow-xs">
-              <DocumentIcon className="w-6 h-6" />
-            </div>
-            <h3 className="text-base font-extrabold text-slate-900">
-              Complete JSON Dataset (.json)
-            </h3>
-            <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-              Raw structured JSON data for developers, automated workflows, custom legal APIs, and database migrations.
-            </p>
-          </div>
-
-          <div className="space-y-3 pt-3 border-t border-slate-100">
-            <div className="flex items-center justify-between text-xs text-slate-600">
-              <span>Format:</span>
-              <span className="font-mono text-indigo-600 font-bold">UTF-8 JSON Array</span>
-            </div>
-            <button
-              onClick={() => onExportJson()}
-              disabled={totalRecords === 0}
-              className="btn-primary w-full text-xs flex items-center justify-center space-x-1.5 !bg-indigo-600 hover:!bg-indigo-700"
-            >
-              <DocumentIcon className="w-4 h-4" />
-              <span>Download JSON Dataset</span>
-            </button>
-          </div>
+          <button
+            onClick={() => onExportPdfZip()}
+            disabled={allDocuments.length === 0}
+            className="btn-secondary text-xs flex items-center space-x-1.5 font-bold text-rose-700 hover:bg-rose-50 border-rose-200"
+            title="Download full PDF ZIP archive"
+          >
+            <PdfIcon className="w-4 h-4 text-rose-600" />
+            <span>All PDFs ZIP</span>
+          </button>
         </div>
       </div>
 
@@ -319,7 +246,7 @@ export default function ExportsPage({
                     <th>Trademark Name</th>
                     <th>Document Title</th>
                     <th>Status</th>
-                    <th className="text-right">Download Action</th>
+                    <th className="text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -346,7 +273,7 @@ export default function ExportsPage({
                         </td>
 
                         <td>
-                          <div className="font-bold text-slate-800 text-xs truncate max-w-[180px]" title={doc.wordMark}>
+                          <div className="font-bold text-slate-800 text-xs truncate max-w-[200px]" title={doc.wordMark}>
                             {doc.wordMark}
                           </div>
                         </td>
@@ -354,7 +281,7 @@ export default function ExportsPage({
                         <td>
                           <div className="flex items-center space-x-2">
                             <PdfIcon className="w-4 h-4 text-rose-500 shrink-0" />
-                            <span className="font-semibold text-slate-800 text-xs" title={doc.filename}>
+                            <span className="font-semibold text-slate-800 text-xs truncate max-w-[280px]" title={doc.filename}>
                               {doc.title}
                             </span>
                           </div>
@@ -379,16 +306,16 @@ export default function ExportsPage({
                             href={doc.downloadUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="btn-secondary !text-xs !py-1 !px-2.5 font-bold text-rose-600 hover:bg-rose-50 border-rose-200 inline-flex items-center space-x-1"
-                            title="Download this PDF document"
+                            className="btn-secondary !text-xs !py-1 !px-2.5 font-bold text-indigo-600 hover:bg-indigo-50 border-indigo-200 inline-flex items-center space-x-1.5"
+                            title="View / Download Document"
                           >
-                            <PdfIcon className="w-3.5 h-3.5" />
-                            <span>Download PDF</span>
+                            <EyeIcon className="w-4 h-4" />
+                            <span>View</span>
                           </a>
 
                           <a
                             href={`/api/download/pdf-zip/${doc.appNo}`}
-                            className="btn-secondary !text-xs !py-1 !px-2.5 font-bold text-indigo-600 hover:bg-indigo-50 border-indigo-200 inline-flex items-center space-x-1"
+                            className="btn-secondary !text-xs !py-1 !px-2 font-bold text-slate-600 hover:bg-slate-50 border-slate-200 inline-flex items-center space-x-1"
                             title={`Download all PDFs for #${doc.appNo}`}
                           >
                             <span>App ZIP</span>
