@@ -122,15 +122,7 @@ export default function Navbar({
             <span className="status-label">{isRunning ? 'Running' : 'Engine Idle'}</span>
           </div>
 
-          {/* Quick Refresh */}
-          <button
-            onClick={onRefresh}
-            disabled={refreshing}
-            className="navbar-icon-btn"
-            title="Refresh application data"
-          >
-            <RefreshIcon className={`w-4 h-4 ${refreshing ? 'spin-anim' : ''}`} />
-          </button>
+
 
           {/* User Profile Pill */}
           <div className="user-profile-pill">
