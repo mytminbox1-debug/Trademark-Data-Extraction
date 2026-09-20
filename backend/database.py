@@ -418,6 +418,41 @@ def _seed_env_users() -> None:
     except Exception as e:
         print(f"[WARN] Error seeding system_auth_config: {e}")
 
+    # 5. Automatically backfill and sync any local disk downloaded PDFs into persistent PostgreSQL database
+    try:
+        sync_local_disk_pdfs_to_db()
+    except Exception as e:
+        print(f"[WARN] Error in initial disk PDF sync: {e}")
+
+
+def sync_local_disk_pdfs_to_db() -> int:
+    """Scans local DATA_DIR for all downloaded authentic PDFs and saves them into the persistent database table."""
+    from backend.config import DATA_DIR
+    if not os.path.exists(DATA_DIR) or not os.path.isdir(DATA_DIR):
+        return 0
+    count = 0
+    try:
+        for app_folder in os.listdir(DATA_DIR):
+            app_dir = os.path.join(DATA_DIR, app_folder)
+            if os.path.isdir(app_dir):
+                doc_dir = os.path.join(app_dir, "documents")
+                if os.path.exists(doc_dir) and os.path.isdir(doc_dir):
+                    for fname in os.listdir(doc_dir):
+                        if fname.lower().endswith(".pdf"):
+                            fpath = os.path.join(doc_dir, fname)
+                            if os.path.isfile(fpath) and os.path.getsize(fpath) > 100:
+                                with open(fpath, "rb") as fp:
+                                    pdf_data = fp.read()
+                                if is_valid_pdf_bytes(pdf_data):
+                                    doc_name = fname.replace(".pdf", "").replace("_", " ")
+                                    save_scraped_document_binary(app_folder, fname, doc_name, pdf_data)
+                                    count += 1
+        if count > 0:
+            print(f"[INFO] Synced {count} local authentic PDFs into persistent database table.")
+    except Exception as e:
+        print(f"[WARN] Error scanning local disk PDFs: {e}")
+    return count
+
 
 def verify_user(username: str, password: str):
     """Verify credentials. Returns user dict on success, None on failure."""

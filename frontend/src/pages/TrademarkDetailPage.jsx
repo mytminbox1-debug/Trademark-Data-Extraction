@@ -1,15 +1,18 @@
-import React from 'react'
+import React, { useState } from 'react'
 import {
   ChevronLeftIcon,
   CheckIcon,
   TrademarksIcon,
   OfficeIcon,
+  PdfIcon,
 } from '../components/Icons'
+import PdfViewerModal from '../components/PdfViewerModal'
 
 export default function TrademarkDetailPage({
   trademark,
   onBack,
 }) {
+  const [selectedPdfDoc, setSelectedPdfDoc] = useState(null)
   if (!trademark) {
     return (
       <div className="page-container py-12 text-center">
@@ -230,6 +233,102 @@ export default function TrademarkDetailPage({
         </div>
       </div>
 
+      {/* ================= ATTACHED OFFICIAL PDF DOCUMENTS ================= */}
+      {(() => {
+        let docList = []
+        let raw = trademark['Document Info'] || trademark['documents'] || []
+        if (typeof raw === 'string') {
+          try {
+            raw = JSON.parse(raw)
+          } catch {
+            raw = raw.split(',').map((s) => s.trim()).filter(Boolean)
+          }
+        }
+        if (Array.isArray(raw)) {
+          raw.forEach((d, idx) => {
+            let fname = ''
+            let title = ''
+            let date = filingDate
+            if (typeof d === 'string') {
+              fname = d.trim()
+              title = fname.replace(/\.pdf$/i, '').replace(/_/g, ' ')
+            } else if (typeof d === 'object' && d !== null) {
+              fname = d.FileName || d.filename || d.name || `Document_${idx + 1}.pdf`
+              title = d.title || d.name || d.FileName || d.filename || `Document ${idx + 1}`
+              title = title.replace(/\.pdf$/i, '').replace(/_/g, ' ')
+              date = d.Timestamp || d.date || d.timestamp || filingDate
+            }
+            if (!fname) fname = `Document_${idx + 1}.pdf`
+            if (!fname.toLowerCase().endswith('.pdf')) fname += '.pdf'
+            if (!title) title = `Document ${idx + 1}`
+            docList.push({
+              appNo,
+              wordMark,
+              filename: fname,
+              title,
+              date,
+              downloadUrl: `/api/download/pdf/${appNo}/${encodeURIComponent(fname)}`
+            })
+          })
+        }
+
+        if (docList.length === 0) {
+          const defaultFname = `Document_1.pdf`
+          docList.push({
+            appNo,
+            wordMark,
+            filename: defaultFname,
+            title: 'Official Examination Document',
+            date: filingDate,
+            downloadUrl: `/api/download/pdf/${appNo}/${encodeURIComponent(defaultFname)}`
+          })
+        }
+
+        return (
+          <div className="card space-y-4 bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
+            <div className="card-header pb-3 border-b border-slate-100 flex items-center justify-between">
+              <div>
+                <h3 className="card-title text-base font-bold text-slate-900">Official Scraped PDF Documents</h3>
+                <p className="card-desc text-xs text-slate-500">Official examination reports, reply submissions, and gazette certificates</p>
+              </div>
+              <span className="badge badge-info text-xs font-bold">
+                {docList.length} Document(s)
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {docList.map((docItem, i) => (
+                <div key={i} className="p-3.5 bg-slate-50/90 rounded-xl border border-slate-200 flex flex-col justify-between hover:border-indigo-300 transition-colors">
+                  <div className="flex items-start space-x-3 mb-3">
+                    <div className="w-9 h-9 rounded-lg bg-rose-50 border border-rose-100 flex items-center justify-center shrink-0">
+                      <PdfIcon className="w-5 h-5 text-rose-600" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <h4 className="font-bold text-slate-900 text-xs truncate" title={docItem.title}>
+                        {docItem.title}
+                      </h4>
+                      <p className="text-[11px] font-mono text-slate-400 truncate mt-0.5">
+                        {docItem.filename}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-[11px]">
+                    <span className="text-slate-500">{docItem.date}</span>
+                    <button
+                      onClick={() => setSelectedPdfDoc(docItem)}
+                      className="px-2.5 py-1 text-xs font-bold text-indigo-600 hover:bg-indigo-50 border border-indigo-200 rounded-lg shadow-2xs transition-all cursor-pointer"
+                    >
+                      View PDF
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )
+      })()}
+
       {/* ================= ALL EXTRA EXTRACTED METADATA ================= */}
       {extraFields.length > 0 && (
         <div className="card space-y-4 bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
@@ -247,6 +346,14 @@ export default function TrademarkDetailPage({
             ))}
           </div>
         </div>
+      )}
+
+      {/* In-App PDF Viewer Modal */}
+      {selectedPdfDoc && (
+        <PdfViewerModal
+          doc={selectedPdfDoc}
+          onClose={() => setSelectedPdfDoc(null)}
+        />
       )}
     </div>
   )

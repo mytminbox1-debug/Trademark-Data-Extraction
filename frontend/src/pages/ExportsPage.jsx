@@ -10,6 +10,7 @@ import {
   GridIcon,
   TrademarksIcon,
 } from '../components/Icons'
+import PdfViewerModal from '../components/PdfViewerModal'
 
 export default function ExportsPage({
   results = [],
@@ -23,6 +24,7 @@ export default function ExportsPage({
   const [selectedAppFilter, setSelectedAppFilter] = useState('')
   const [selectedDocIds, setSelectedDocIds] = useState(new Set())
   const [viewMode, setViewMode] = useState('table') // 'table' | 'grid'
+  const [previewDoc, setPreviewDoc] = useState(null)
 
   // Flatten all extracted documents across all trademarks
   const allDocuments = useMemo(() => {
@@ -157,7 +159,7 @@ export default function ExportsPage({
 
   function handleViewPdf(doc, e) {
     if (e) e.preventDefault()
-    window.open(doc.downloadUrl, '_blank')
+    setPreviewDoc(doc)
   }
 
   function getStatusBadgeClass(statusStr = '') {
@@ -478,6 +480,14 @@ export default function ExportsPage({
           </div>
         )}
       </div>
+
+      {/* In-App PDF Viewer Modal */}
+      {previewDoc && (
+        <PdfViewerModal
+          doc={previewDoc}
+          onClose={() => setPreviewDoc(null)}
+        />
+      )}
     </div>
   )
 }
