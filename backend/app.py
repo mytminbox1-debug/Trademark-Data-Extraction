@@ -778,7 +778,7 @@ def download_pdf(app_no, filename):
                 download_name=found_fname,
             )
 
-    # 3. Live fetch original document from IP India document URL if recorded
+    # 3. Live fetch from IP India document URL if saved
     try:
         import requests
         records = load_trademark_records()
@@ -819,7 +819,46 @@ def download_pdf(app_no, filename):
                                     )
                 break
     except Exception as e:
-        log_message(f"[WARNING] Live original PDF fetch failed: {e}")
+        log_message(f"[WARNING] Live document URL fetch failed: {e}")
+
+    # 4. On-demand full document re-scrape from IP India via scraper engine
+    try:
+        scraper = TrademarkScraper(app_no=app_no_str)
+        scraper.scrape_trademark(app_no_str)
+
+        # Check DB again after scrape
+        db_doc = get_scraped_document_binary(app_no_str, clean_filename)
+        if db_doc:
+            found_fname, pdf_bytes = db_doc
+            if pdf_bytes and len(pdf_bytes) > 100:
+                return send_file(
+                    BytesIO(pdf_bytes),
+                    mimetype="application/pdf",
+                    as_attachment=False,
+                    download_name=found_fname,
+                )
+
+        # Check disk again after scrape
+        if os.path.exists(doc_dir) and os.path.isdir(doc_dir):
+            files = [f for f in os.listdir(doc_dir) if f.lower().endswith(".pdf")]
+            for f in files:
+                f_norm = _norm(f)
+                if f_norm == target_norm or (target_norm and target_norm in f_norm) or (f_norm and f_norm in target_norm):
+                    return send_file(
+                        os.path.join(doc_dir, f),
+                        mimetype="application/pdf",
+                        as_attachment=False,
+                        download_name=f,
+                    )
+            if files:
+                return send_file(
+                    os.path.join(doc_dir, files[0]),
+                    mimetype="application/pdf",
+                    as_attachment=False,
+                    download_name=files[0],
+                )
+    except Exception as scrape_err:
+        log_message(f"[WARNING] On-demand document scrape failed for #{app_no_str}: {scrape_err}")
 
     return jsonify({"error": f"Original scraped PDF document for application #{app_no_str} is not available on server. Please run scraper to download the official documents."}), 404
 
