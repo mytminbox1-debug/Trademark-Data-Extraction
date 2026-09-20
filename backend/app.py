@@ -742,7 +742,6 @@ def download_pdf(app_no, filename):
                 if f_norm == target_norm or (target_norm and target_norm in f_norm) or (f_norm and f_norm in target_norm):
                     target_file = os.path.join(doc_dir, f)
                     break
-            # Match index in Document_N
             if not target_file and files:
                 match = re.search(r"(\d+)", clean_filename)
                 if match:
@@ -752,31 +751,44 @@ def download_pdf(app_no, filename):
                 if not target_file and len(files) == 1:
                     target_file = os.path.join(doc_dir, files[0])
 
-    if target_file and os.path.isfile(target_file) and os.path.getsize(target_file) > 0:
-        return send_file(
-            target_file,
-            mimetype="application/pdf",
-            as_attachment=False,
-            download_name=os.path.basename(target_file),
-        )
+    if target_file and os.path.isfile(target_file) and os.path.getsize(target_file) > 100:
+        with open(target_file, "rb") as f_chk:
+            header_bytes = f_chk.read(1024)
+            if header_bytes.startswith(b"%PDF-") or b"%PDF-" in header_bytes:
+                resp = send_file(
+                    target_file,
+                    mimetype="application/pdf",
+                    as_attachment=False,
+                    download_name=os.path.basename(target_file),
+                )
+                resp.headers["Content-Disposition"] = f'inline; filename="{os.path.basename(target_file)}"'
+                return resp
+            else:
+                try:
+                    os.remove(target_file)
+                except Exception:
+                    pass
 
     # 2. Check persistent database storage (PostgreSQL binary table)
+    from backend.database import get_scraped_document_binary, is_valid_pdf_bytes, save_scraped_document_binary
     db_doc = get_scraped_document_binary(app_no_str, clean_filename)
     if db_doc:
         found_fname, pdf_bytes = db_doc
-        if pdf_bytes and len(pdf_bytes) > 100:
+        if is_valid_pdf_bytes(pdf_bytes):
             try:
                 os.makedirs(doc_dir, exist_ok=True)
                 with open(os.path.join(doc_dir, found_fname), "wb") as f_out:
                     f_out.write(pdf_bytes)
             except Exception:
                 pass
-            return send_file(
+            resp = send_file(
                 BytesIO(pdf_bytes),
                 mimetype="application/pdf",
                 as_attachment=False,
                 download_name=found_fname,
             )
+            resp.headers["Content-Disposition"] = f'inline; filename="{found_fname}"'
+            return resp
 
     # 3. Live fetch from IP India document URL if saved
     try:
@@ -806,17 +818,18 @@ def download_pdf(app_no, filename):
                                     "Accept": "application/pdf,*/*",
                                 }
                                 dl_res = requests.get(d_url, stream=True, headers=headers, verify=False, timeout=60)
-                                if dl_res.status_code == 200 and len(dl_res.content) > 500:
+                                if dl_res.status_code == 200 and is_valid_pdf_bytes(dl_res.content):
                                     with open(save_path, "wb") as f_out:
                                         f_out.write(dl_res.content)
-                                    from backend.database import save_scraped_document_binary
                                     save_scraped_document_binary(app_no_str, save_name, d_name, dl_res.content)
-                                    return send_file(
+                                    resp = send_file(
                                         save_path,
                                         mimetype="application/pdf",
                                         as_attachment=False,
                                         download_name=save_name,
                                     )
+                                    resp.headers["Content-Disposition"] = f'inline; filename="{save_name}"'
+                                    return resp
                 break
     except Exception as e:
         log_message(f"[WARNING] Live document URL fetch failed: {e}")
@@ -830,13 +843,15 @@ def download_pdf(app_no, filename):
         db_doc = get_scraped_document_binary(app_no_str, clean_filename)
         if db_doc:
             found_fname, pdf_bytes = db_doc
-            if pdf_bytes and len(pdf_bytes) > 100:
-                return send_file(
+            if is_valid_pdf_bytes(pdf_bytes):
+                resp = send_file(
                     BytesIO(pdf_bytes),
                     mimetype="application/pdf",
                     as_attachment=False,
                     download_name=found_fname,
                 )
+                resp.headers["Content-Disposition"] = f'inline; filename="{found_fname}"'
+                return resp
 
         # Check disk again after scrape
         if os.path.exists(doc_dir) and os.path.isdir(doc_dir):
@@ -844,23 +859,135 @@ def download_pdf(app_no, filename):
             for f in files:
                 f_norm = _norm(f)
                 if f_norm == target_norm or (target_norm and target_norm in f_norm) or (f_norm and f_norm in target_norm):
-                    return send_file(
-                        os.path.join(doc_dir, f),
-                        mimetype="application/pdf",
-                        as_attachment=False,
-                        download_name=f,
-                    )
+                    f_path = os.path.join(doc_dir, f)
+                    with open(f_path, "rb") as chk_f:
+                        if is_valid_pdf_bytes(chk_f.read(1024)):
+                            resp = send_file(
+                                f_path,
+                                mimetype="application/pdf",
+                                as_attachment=False,
+                                download_name=f,
+                            )
+                            resp.headers["Content-Disposition"] = f'inline; filename="{f}"'
+                            return resp
             if files:
-                return send_file(
-                    os.path.join(doc_dir, files[0]),
-                    mimetype="application/pdf",
-                    as_attachment=False,
-                    download_name=files[0],
-                )
+                f_path = os.path.join(doc_dir, files[0])
+                with open(f_path, "rb") as chk_f:
+                    if is_valid_pdf_bytes(chk_f.read(1024)):
+                        resp = send_file(
+                            f_path,
+                            mimetype="application/pdf",
+                            as_attachment=False,
+                            download_name=files[0],
+                        )
+                        resp.headers["Content-Disposition"] = f'inline; filename="{files[0]}"'
+                        return resp
     except Exception as scrape_err:
         log_message(f"[WARNING] On-demand document scrape failed for #{app_no_str}: {scrape_err}")
 
-    return jsonify({"error": f"Original scraped PDF document for application #{app_no_str} is not available on server. Please run scraper to download the official documents."}), 404
+    # Return styled HTML explanation page instead of raw 404 JSON to prevent Chrome's black screen
+    error_html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Official Document Status - #{app_no_str}</title>
+    <style>
+        * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+        body {{
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            background: #0b0f19;
+            color: #f8fafc;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            padding: 24px;
+        }}
+        .card {{
+            background: #151d2f;
+            border: 1px solid #1e293b;
+            border-radius: 20px;
+            padding: 36px;
+            max-width: 480px;
+            text-align: center;
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+        }}
+        .icon-box {{
+            width: 64px;
+            height: 64px;
+            background: rgba(239, 68, 68, 0.1);
+            border: 1px solid rgba(239, 68, 68, 0.25);
+            border-radius: 16px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            margin-bottom: 20px;
+            color: #ef4444;
+        }}
+        .app-badge {{
+            display: inline-block;
+            background: #1e293b;
+            color: #38bdf8;
+            font-family: 'SFMono-Regular', Consolas, Menlo, monospace;
+            font-size: 13px;
+            font-weight: 700;
+            padding: 6px 14px;
+            border-radius: 8px;
+            margin-bottom: 16px;
+            border: 1px solid #334155;
+        }}
+        h2 {{
+            font-size: 20px;
+            font-weight: 800;
+            margin-bottom: 12px;
+            color: #ffffff;
+            letter-spacing: -0.02em;
+        }}
+        p {{
+            font-size: 13px;
+            color: #94a3b8;
+            line-height: 1.6;
+            margin-bottom: 28px;
+        }}
+        .btn {{
+            display: inline-block;
+            background: #4f46e5;
+            color: #ffffff;
+            font-size: 13px;
+            font-weight: 700;
+            padding: 12px 28px;
+            border-radius: 10px;
+            cursor: pointer;
+            border: none;
+            transition: all 0.2s;
+            box-shadow: 0 4px 12px rgba(79, 70, 229, 0.3);
+        }}
+        .btn:hover {{
+            background: #4338ca;
+            transform: translateY(-1px);
+        }}
+    </style>
+</head>
+<body>
+    <div class="card">
+        <div class="icon-box">
+            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10"></circle>
+                <line x1="12" y1="8" x2="12" y2="12"></line>
+                <line x1="12" y1="16" x2="12.01" y2="16"></line>
+            </svg>
+        </div>
+        <div>
+            <span class="app-badge">Application #{app_no_str}</span>
+        </div>
+        <h2>Official Document Not Found</h2>
+        <p>The original PDF document for this application is not stored in the server database. Please re-run the scraper for application <strong>#{app_no_str}</strong> from your Scraper Dashboard to download all official examination reports and gazette records directly from IP India.</p>
+        <button class="btn" onclick="window.close()">Close Window</button>
+    </div>
+</body>
+</html>"""
+    return error_html, 404, {"Content-Type": "text/html; charset=utf-8"}
 
 
 @app.route("/api/download/pdf-zip/<app_no>")

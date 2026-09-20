@@ -474,17 +474,25 @@ class TrademarkScraper:
             clean_filename += ".pdf"
         file_path = os.path.join(download_dir, clean_filename)
 
-        # Skip re-downloading if already present and valid
-        if os.path.exists(file_path) and os.path.getsize(file_path) > 1000:
-            mb_size = os.path.getsize(file_path) / (1024 * 1024)
-            size_str = f"{mb_size:.1f} MB" if mb_size >= 1.0 else f"{os.path.getsize(file_path) / 1024:.0f} KB"
-            self._log(f"[INFO] 📄 Already downloaded: '{clean_filename}' ({size_str})", app_no)
-            return {
-                "FileName": doc_name,
-                "Timestamp": doc_date,
-                "Type": "application/pdf",
-                "Url": doc_url
-            }
+        # Skip re-downloading if already present and valid PDF
+        if os.path.exists(file_path) and os.path.getsize(file_path) > 500:
+            with open(file_path, "rb") as chk_fp:
+                header = chk_fp.read(1024)
+                if header.startswith(b"%PDF-") or b"%PDF-" in header:
+                    mb_size = os.path.getsize(file_path) / (1024 * 1024)
+                    size_str = f"{mb_size:.1f} MB" if mb_size >= 1.0 else f"{os.path.getsize(file_path) / 1024:.0f} KB"
+                    self._log(f"[INFO] 📄 Already downloaded: '{clean_filename}' ({size_str})", app_no)
+                    return {
+                        "FileName": doc_name,
+                        "Timestamp": doc_date,
+                        "Type": "application/pdf",
+                        "Url": doc_url
+                    }
+                else:
+                    try:
+                        os.remove(file_path)
+                    except Exception:
+                        pass
 
         self._log(f"[INFO] 📄 Downloading: '{clean_filename}'...", app_no)
         download_success = False
@@ -496,10 +504,13 @@ class TrademarkScraper:
         # Generous timeout: 30s connection, 180s read to comfortably stream 20MB+ files
         dl_timeout = (30, 180)
 
+        get_headers = self.headers.copy()
+        get_headers['Referer'] = f"{BASE_URL}/TradeMarkApplication/UploadedDocuments"
+
         for attempt in range(1, 4):
             try:
                 check_stop_requested()
-                with self.session.get(doc_url, stream=True, headers=self.headers, timeout=dl_timeout) as doc_res:
+                with self.session.get(doc_url, stream=True, headers=get_headers, timeout=dl_timeout) as doc_res:
                     if doc_res.status_code == 200:
                         downloaded_bytes = 0
                         with open(file_path, "wb") as fp:
@@ -507,11 +518,20 @@ class TrademarkScraper:
                                 if chunk:
                                     fp.write(chunk)
                                     downloaded_bytes += len(chunk)
-                        if downloaded_bytes > 500:
-                            download_success = True
-                            content_type = doc_res.headers.get("Content-Type", "application/pdf").split(';')[0]
-                            break
-                    elif attempt == 1:
+                        if downloaded_bytes > 500 and os.path.exists(file_path):
+                            with open(file_path, "rb") as chk_fp:
+                                head_bytes = chk_fp.read(1024)
+                                if head_bytes.startswith(b"%PDF-") or b"%PDF-" in head_bytes:
+                                    download_success = True
+                                    content_type = "application/pdf"
+                                    break
+                                else:
+                                    # Corrupted HTML error page from server
+                                    try:
+                                        os.remove(file_path)
+                                    except Exception:
+                                        pass
+                    if attempt == 1 and not download_success:
                         # Fallback to POST
                         with self.session.post(doc_url, stream=True, headers=headers_form, timeout=dl_timeout) as doc_post_res:
                             if doc_post_res.status_code == 200:
@@ -521,10 +541,18 @@ class TrademarkScraper:
                                         if chunk:
                                             fp.write(chunk)
                                             downloaded_bytes += len(chunk)
-                                if downloaded_bytes > 500:
-                                    download_success = True
-                                    content_type = doc_post_res.headers.get("Content-Type", "application/pdf").split(';')[0]
-                                    break
+                                if downloaded_bytes > 500 and os.path.exists(file_path):
+                                    with open(file_path, "rb") as chk_fp:
+                                        head_bytes = chk_fp.read(1024)
+                                        if head_bytes.startswith(b"%PDF-") or b"%PDF-" in head_bytes:
+                                            download_success = True
+                                            content_type = "application/pdf"
+                                            break
+                                        else:
+                                            try:
+                                                os.remove(file_path)
+                                            except Exception:
+                                                pass
             except Exception as dl_err:
                 if "paused" in str(dl_err) or "ScraperStoppedException" in type(dl_err).__name__:
                     raise dl_err

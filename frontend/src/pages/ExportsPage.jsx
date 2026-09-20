@@ -155,26 +155,9 @@ export default function ExportsPage({
     }
   }
 
-  const [loadingDocId, setLoadingDocId] = useState(null)
-
-  async function handleViewPdf(doc, e) {
+  function handleViewPdf(doc, e) {
     if (e) e.preventDefault()
-    setLoadingDocId(doc.id)
-    try {
-      const res = await fetch(doc.downloadUrl)
-      if (res.ok) {
-        const blob = await res.blob()
-        const blobUrl = window.URL.createObjectURL(blob)
-        window.open(blobUrl, '_blank')
-      } else {
-        const err = await res.json().catch(() => ({}))
-        alert(err.error || `Document for #${doc.appNo} is currently retrieving from IP India. Please try again.`)
-      }
-    } catch (err) {
-      window.open(doc.downloadUrl, '_blank')
-    } finally {
-      setLoadingDocId(null)
-    }
+    window.open(doc.downloadUrl, '_blank')
   }
 
   function getStatusBadgeClass(statusStr = '') {
@@ -390,21 +373,11 @@ export default function ExportsPage({
                             <td className="text-right whitespace-nowrap">
                               <button
                                 onClick={(e) => handleViewPdf(doc, e)}
-                                disabled={loadingDocId === doc.id}
-                                className="btn-secondary !text-xs !py-1 !px-3 font-bold text-indigo-600 hover:bg-indigo-50 border-indigo-200 inline-flex items-center space-x-1.5 shadow-2xs hover:scale-105 active:scale-95 transition-all cursor-pointer disabled:opacity-60"
+                                className="btn-secondary !text-xs !py-1 !px-3 font-bold text-indigo-600 hover:bg-indigo-50 border-indigo-200 inline-flex items-center space-x-1.5 shadow-2xs hover:scale-105 active:scale-95 transition-all cursor-pointer"
                                 title="View official PDF document"
                               >
-                                {loadingDocId === doc.id ? (
-                                  <>
-                                    <span className="w-3.5 h-3.5 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin"></span>
-                                    <span>Opening...</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <EyeIcon className="w-4 h-4" />
-                                    <span>View</span>
-                                  </>
-                                )}
+                                <EyeIcon className="w-4 h-4" />
+                                <span>View</span>
                               </button>
                             </td>
                           </tr>
@@ -484,21 +457,11 @@ export default function ExportsPage({
                       <div className="pt-2 border-t border-slate-100">
                         <button
                           onClick={(e) => handleViewPdf(doc, e)}
-                          disabled={loadingDocId === doc.id}
-                          className="w-full btn-secondary !text-xs !py-1.5 !px-2.5 font-bold text-indigo-600 hover:bg-indigo-50 border-indigo-200 inline-flex items-center justify-center space-x-1.5 shadow-2xs hover:scale-102 active:scale-95 transition-all cursor-pointer disabled:opacity-60"
+                          className="w-full btn-secondary !text-xs !py-1.5 !px-2.5 font-bold text-indigo-600 hover:bg-indigo-50 border-indigo-200 inline-flex items-center justify-center space-x-1.5 shadow-2xs hover:scale-102 active:scale-95 transition-all cursor-pointer"
                           title="View PDF Document"
                         >
-                          {loadingDocId === doc.id ? (
-                            <>
-                              <span className="w-3.5 h-3.5 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin"></span>
-                              <span>Opening Document...</span>
-                            </>
-                          ) : (
-                            <>
-                              <EyeIcon className="w-4 h-4" />
-                              <span>View Document</span>
-                            </>
-                          )}
+                          <EyeIcon className="w-4 h-4" />
+                          <span>View Document</span>
                         </button>
                       </div>
                     </div>

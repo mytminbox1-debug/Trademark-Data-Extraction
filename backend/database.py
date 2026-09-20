@@ -232,11 +232,25 @@ def _auto_migrate() -> None:
     # Create trademark_documents table if it doesn't exist
     if "trademark_documents" not in insp.get_table_names():
         TrademarkDocument.__table__.create(engine)
+    else:
+        # Purge any corrupt non-PDF records (e.g., HTML error responses saved during earlier runs)
+        try:
+            with engine.begin() as conn:
+                conn.execute(text("DELETE FROM trademark_documents WHERE pdf_data IS NULL OR length(pdf_data) < 100"))
+        except Exception:
+            pass
+
+
+def is_valid_pdf_bytes(data: bytes) -> bool:
+    """Checks if raw binary data starts with or contains PDF magic header."""
+    if not data or len(data) < 100:
+        return False
+    return data.startswith(b"%PDF-") or b"%PDF-" in data[:1024]
 
 
 def save_scraped_document_binary(application_number: str, filename: str, doc_name: str, pdf_data: bytes) -> None:
     """Stores the authentic scraped PDF binary into persistent database storage."""
-    if not pdf_data or len(pdf_data) < 50:
+    if not is_valid_pdf_bytes(pdf_data):
         return
     app_no_str = str(application_number).strip()
     clean_fname = str(filename).strip()
@@ -273,12 +287,17 @@ def get_scraped_document_binary(application_number: str, filename_query: str) ->
         if not docs:
             return None
 
+        # Filter to only valid PDF records
+        valid_docs = [d for d in docs if is_valid_pdf_bytes(d.pdf_data)]
+        if not valid_docs:
+            return None
+
         def _norm_str(s):
             import re
             return re.sub(r'[^a-zA-Z0-9]', '', str(s)).lower().replace('pdf', '')
 
         target_norm = _norm_str(filename_query)
-        for d in docs:
+        for d in valid_docs:
             if d.filename == filename_query or _norm_str(d.filename) == target_norm or (target_norm and target_norm in _norm_str(d.filename)):
                 return (d.filename, d.pdf_data)
             if d.doc_name and (_norm_str(d.doc_name) == target_norm or target_norm in _norm_str(d.doc_name)):
@@ -289,11 +308,11 @@ def get_scraped_document_binary(application_number: str, filename_query: str) ->
         m = re.search(r"(\d+)", filename_query)
         if m:
             idx = int(m.group(1)) - 1
-            if 0 <= idx < len(docs):
-                return (docs[idx].filename, docs[idx].pdf_data)
+            if 0 <= idx < len(valid_docs):
+                return (valid_docs[idx].filename, valid_docs[idx].pdf_data)
 
-        if len(docs) == 1:
-            return (docs[0].filename, docs[0].pdf_data)
+        if valid_docs:
+            return (valid_docs[0].filename, valid_docs[0].pdf_data)
 
     return None
 
