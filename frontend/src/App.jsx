@@ -445,332 +445,157 @@ export default function App() {
   )
 }
 
-// ================= MODERN HIGH-TECH ENTERPRISE LOGIN PAGE =================
+// ================= MODERN SPLIT-SCREEN LOGIN PAGE =================
 function ModernLoginPage({ onLogin, error }) {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [showPw, setShowPw] = useState(false)
   const [submitting, setSubmitting] = useState(false)
-  const [demoFeedback, setDemoFeedback] = useState('')
 
   async function handleSubmit(e) {
-    if (e) e.preventDefault()
+    e.preventDefault()
     if (!username.trim() || !password) return
     setSubmitting(true)
     await onLogin(username.trim(), password)
     setSubmitting(false)
   }
 
-  function fillDemo(u, p, label) {
+  function fillDemo(u, p) {
     setUsername(u)
     setPassword(p)
-    setDemoFeedback(label)
-    setTimeout(() => setDemoFeedback(''), 2500)
   }
 
   return (
-    <div className="login-root-container">
-      {/* Background Atmosphere & Cyber Grids */}
-      <div className="login-bg-glow-layer">
-        <div className="login-ambient-orb orb-primary" />
-        <div className="login-ambient-orb orb-secondary" />
-        <div className="login-ambient-orb orb-cyan" />
-        <div className="login-cyber-grid" />
-      </div>
+    <div className="login-split">
+      {/* Left Ambient Branding Panel */}
+      <div className="login-left">
+        <div className="login-left-orbs">
+          <div className="orb orb-1" />
+          <div className="orb orb-2" />
+          <div className="orb orb-3" />
+        </div>
 
-      <div className="login-content-wrapper">
-        {/* Left Column: Platform Branding & Capabilities */}
-        <div className="login-hero-section">
-          {/* Status Badge */}
-          <div className="login-status-pill">
-            <span className="login-status-dot-pulse">
-              <span className="dot-ping" />
-              <span className="dot-solid" />
-            </span>
-            <span className="login-status-text">OFFICIAL GATEWAY ONLINE</span>
-            <span className="login-status-divider">•</span>
-            <span className="login-status-version">PORTAL v2.4 ENTERPRISE</span>
+        <div className="login-brand">
+          <div className="login-brand-icon">
+            <svg viewBox="0 0 64 64" fill="none" className="w-16 h-16">
+              <circle cx="32" cy="32" r="28" stroke="#818cf8" strokeWidth="2.5" strokeDasharray="6 4" opacity=".4" />
+              <circle cx="32" cy="32" r="18" fill="url(#loginG)" />
+              <path d="M22 32L29 39L42 26" stroke="#fff" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" />
+              <defs>
+                <linearGradient id="loginG" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+                  <stop stopColor="#6366f1" />
+                  <stop offset="1" stopColor="#312e81" />
+                </linearGradient>
+              </defs>
+            </svg>
           </div>
 
-          {/* Brand Header */}
-          <div className="login-brand-header">
-            <div className="login-brand-crest">
-              <div className="crest-ring-outer" />
-              <div className="crest-ring-inner" />
-              <div className="crest-icon-box">
-                <svg viewBox="0 0 44 44" fill="none" className="w-10 h-10">
-                  <path
-                    d="M22 4L8 10V20C8 29.5 14 37.5 22 40C30 37.5 36 29.5 36 20V10L22 4Z"
-                    fill="url(#crestGrad)"
-                    stroke="rgba(255,255,255,0.4)"
-                    strokeWidth="1.5"
-                  />
-                  <path
-                    d="M15 21L19.5 25.5L28.5 16.5"
-                    stroke="#ffffff"
-                    strokeWidth="3"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                  <defs>
-                    <linearGradient id="crestGrad" x1="8" y1="4" x2="36" y2="40" gradientUnits="userSpaceOnUse">
-                      <stop stopColor="#6366f1" />
-                      <stop offset="0.5" stopColor="#4f46e5" />
-                      <stop offset="1" stopColor="#312e81" />
-                    </linearGradient>
-                  </defs>
-                </svg>
-              </div>
-            </div>
-
-            <div className="login-brand-headings">
-              <span className="login-brand-authority">
-                GOVERNMENT OF INDIA • TRADE MARKS REGISTRY GATEWAY
-              </span>
-              <h1 className="login-brand-main-title">
-                IP India
-                <span className="login-title-gradient">Trademark Intelligence</span>
-              </h1>
-            </div>
-          </div>
-
-          <p className="login-platform-summary">
-            Next-generation automated trademark extraction and analytics intelligence suite. High-throughput PyMuPDF official gazette parsing, multi-account OTP session pooling, and full-fidelity legal document vault.
+          <h1 className="login-brand-title">
+            IP India<br />
+            <span>Trademark Intelligence</span>
+          </h1>
+          <p className="login-brand-desc">
+            Next-generation automated trademark extraction, NICE classification analytics, and official gazette document management platform.
           </p>
 
-          {/* Feature Showcase Cards */}
-          <div className="login-feature-cards">
-            <div className="login-feature-card">
-              <div className="feature-card-icon-wrap icon-indigo">
-                <ScraperIcon className="w-5 h-5 text-indigo-400" />
-              </div>
-              <div className="feature-card-body">
-                <div className="feature-card-title-row">
-                  <h3 className="feature-card-title">PyMuPDF Gazette Parser</h3>
-                  <span className="feature-card-pill pill-indigo">PyMuPDF v1.23</span>
-                </div>
-                <p className="feature-card-desc">
-                  Vector-accelerated extraction across official weekly trademark journals with instant image and class extraction.
-                </p>
-              </div>
+          <div className="login-features-list">
+            <div className="login-feature-item">
+              <span className="feature-check">✓</span>
+              <span>Ultra-fast PyMuPDF Gazette Parser &amp; PDF Vault</span>
             </div>
-
-            <div className="login-feature-card">
-              <div className="feature-card-icon-wrap icon-cyan">
-                <ShieldCheckIcon className="w-5 h-5 text-cyan-400" />
-              </div>
-              <div className="feature-card-body">
-                <div className="feature-card-title-row">
-                  <h3 className="feature-card-title">Automated Session Pool</h3>
-                  <span className="feature-card-pill pill-cyan">Zero-Delay</span>
-                </div>
-                <p className="feature-card-desc">
-                  Distributed credential rotation with automated OTP persistence and resilient anti-blocking safeguards.
-                </p>
-              </div>
+            <div className="login-feature-item">
+              <span className="feature-check">✓</span>
+              <span>Multi-Account OTP Authentication Pool</span>
             </div>
-
-            <div className="login-feature-card">
-              <div className="feature-card-icon-wrap icon-emerald">
-                <PdfIcon className="w-5 h-5 text-emerald-400" />
-              </div>
-              <div className="feature-card-body">
-                <div className="feature-card-title-row">
-                  <h3 className="feature-card-title">Legal Vault &amp; Batch Export</h3>
-                  <span className="feature-card-pill pill-emerald">ZIP &amp; Excel Hub</span>
-                </div>
-                <p className="feature-card-desc">
-                  Structured legal case dossiers, bulk multi-sheet Excel generation, and comprehensive ZIP archive downloads.
-                </p>
-              </div>
+            <div className="login-feature-item">
+              <span className="feature-check">✓</span>
+              <span>Comprehensive Excel &amp; PDF ZIP Export Hub</span>
             </div>
-          </div>
-
-          {/* Metric Badges */}
-          <div className="login-metrics-strip">
-            <div className="login-metric-item">
-              <span className="metric-value">100K+</span>
-              <span className="metric-label">Applications Indexed</span>
-            </div>
-            <div className="login-metric-divider" />
-            <div className="login-metric-item">
-              <span className="metric-value">&lt; 1.2s</span>
-              <span className="metric-label">Extract Latency</span>
-            </div>
-            <div className="login-metric-divider" />
-            <div className="login-metric-item">
-              <span className="metric-value">256-Bit</span>
-              <span className="metric-label">TLS Encrypted Session</span>
-            </div>
-          </div>
-
-          {/* Left Footer Citation */}
-          <div className="login-hero-footer">
-            <span>© 2026 IP India Trademark Intelligence Platform • Controller General of Patents, Designs &amp; Trade Marks</span>
           </div>
         </div>
 
-        {/* Right Column: Glassmorphic Auth Terminal */}
-        <div className="login-terminal-section">
-          <div className="login-glass-card">
-            <div className="glass-card-edge-glow" />
+        <div className="login-left-footer">
+          <span>Official Trade Marks Registry Data Portal &bull; v2.0</span>
+        </div>
+      </div>
 
-            <div className="glass-card-header">
-              <div className="header-lock-badge">
-                <LockIcon className="w-5 h-5 text-indigo-300" />
-              </div>
-              <div className="header-text-group">
-                <h2 className="glass-card-title">Portal Sign In</h2>
-                <p className="glass-card-subtitle">
-                  Enter authorized credentials to access the intelligence console
-                </p>
-              </div>
+      {/* Right Login Form Card */}
+      <div className="login-right">
+        <div className="login-card">
+          <div className="login-card-header">
+            <h2 className="login-card-title">Portal Sign In</h2>
+            <p className="login-card-desc">Enter your credentials to access the intelligence dashboard</p>
+          </div>
+
+          {error && (
+            <div className="login-error-banner">
+              <span className="mr-2">⚠️</span>
+              <span>{error}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div>
+              <label className="input-label">Username</label>
+              <input
+                type="text"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="e.g. admin or your username"
+                required
+                className="input-field w-full text-sm font-medium"
+              />
             </div>
 
-            {error && (
-              <div className="login-error-alert animate-shake">
-                <div className="error-alert-icon">⚠️</div>
-                <div className="error-alert-text">{error}</div>
+            <div>
+              <div className="flex justify-between items-center mb-1">
+                <label className="input-label !mb-0">Password</label>
+                <button
+                  type="button"
+                  onClick={() => setShowPw(!showPw)}
+                  className="text-xs text-indigo-600 hover:text-indigo-800 font-bold"
+                >
+                  {showPw ? 'Hide' : 'Show'}
+                </button>
               </div>
-            )}
+              <input
+                type={showPw ? 'text' : 'password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••"
+                required
+                className="input-field w-full text-sm font-medium"
+              />
+            </div>
 
-            <form onSubmit={handleSubmit} className="login-form-body">
-              {/* Username Input */}
-              <div className="form-group">
-                <label className="form-label" htmlFor="login-username">
-                  <span>USERNAME / IDENTIFIER</span>
-                </label>
-                <div className="input-with-icon">
-                  <div className="input-icon-slot">
-                    <UserIcon className="w-4 h-4 text-slate-400" />
-                  </div>
-                  <input
-                    id="login-username"
-                    type="text"
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    placeholder="Enter admin or authorized user ID"
-                    required
-                    autoComplete="username"
-                    className="glass-input-field"
-                  />
-                </div>
-              </div>
+            <button
+              type="submit"
+              disabled={submitting || !username.trim() || !password}
+              className="btn-primary w-full text-sm !py-2.5 font-bold flex items-center justify-center space-x-2"
+            >
+              <span>{submitting ? 'Signing In...' : 'Sign In to Dashboard'}</span>
+              <span className="text-base">&rarr;</span>
+            </button>
+          </form>
 
-              {/* Password Input */}
-              <div className="form-group">
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="form-label !mb-0" htmlFor="login-password">
-                    <span>SECURITY PASSPHRASE</span>
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setShowPw(!showPw)}
-                    className="password-toggle-link"
-                    tabIndex={-1}
-                  >
-                    {showPw ? (
-                      <span className="flex items-center gap-1">
-                        <EyeOffIcon className="w-3.5 h-3.5 text-indigo-400" />
-                        <span>Hide</span>
-                      </span>
-                    ) : (
-                      <span className="flex items-center gap-1">
-                        <EyeIcon className="w-3.5 h-3.5 text-indigo-400" />
-                        <span>Show</span>
-                      </span>
-                    )}
-                  </button>
-                </div>
-                <div className="input-with-icon">
-                  <div className="input-icon-slot">
-                    <LockIcon className="w-4 h-4 text-slate-400" />
-                  </div>
-                  <input
-                    id="login-password"
-                    type={showPw ? 'text' : 'password'}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••••••"
-                    required
-                    autoComplete="current-password"
-                    className="glass-input-field !pr-10"
-                  />
-                </div>
-              </div>
-
-              {/* Submit Button */}
+          {/* Quick Demo Fill Helper */}
+          <div className="login-demo-box">
+            <span className="demo-label">Quick Demo Access:</span>
+            <div className="flex flex-wrap gap-2 mt-1.5">
               <button
-                type="submit"
-                disabled={submitting || !username.trim() || !password}
-                className="login-submit-button"
+                type="button"
+                onClick={() => fillDemo('admin', 'admin123')}
+                className="demo-btn"
               >
-                <div className="submit-button-glow" />
-                <div className="submit-button-content">
-                  {submitting ? (
-                    <>
-                      <div className="login-spinner-ring" />
-                      <span>Authenticating Session...</span>
-                    </>
-                  ) : (
-                    <>
-                      <span>Sign In to Dashboard</span>
-                      <ArrowRightIcon className="w-4 h-4 submit-arrow" />
-                    </>
-                  )}
-                </div>
+                <strong>admin</strong> / admin123
               </button>
-            </form>
-
-            {/* Quick Demo Access Badges */}
-            <div className="login-demo-section">
-              <div className="demo-section-header">
-                <span className="demo-header-label">⚡ INSTANT DEMO PROFILES</span>
-                {demoFeedback && (
-                  <span className="demo-feedback-pill animate-fade-in">
-                    ✓ {demoFeedback} Loaded
-                  </span>
-                )}
-              </div>
-
-              <div className="demo-presets-grid">
-                <button
-                  type="button"
-                  onClick={() => fillDemo('admin', 'admin123', 'Super Admin')}
-                  className={`demo-preset-card ${demoFeedback === 'Super Admin' ? 'active-demo' : ''}`}
-                >
-                  <div className="demo-preset-top">
-                    <span className="demo-badge-role role-admin">SUPER ADMIN</span>
-                    <span className="demo-preset-arrow">→</span>
-                  </div>
-                  <div className="demo-preset-creds">
-                    <span className="demo-user">admin</span>
-                    <span className="demo-cred-dot">•</span>
-                    <span className="demo-pass">admin123</span>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => fillDemo('demo', 'demo123', 'Auditor')}
-                  className={`demo-preset-card ${demoFeedback === 'Auditor' ? 'active-demo' : ''}`}
-                >
-                  <div className="demo-preset-top">
-                    <span className="demo-badge-role role-analyst">AUDITOR DEMO</span>
-                    <span className="demo-preset-arrow">→</span>
-                  </div>
-                  <div className="demo-preset-creds">
-                    <span className="demo-user">demo</span>
-                    <span className="demo-cred-dot">•</span>
-                    <span className="demo-pass">demo123</span>
-                  </div>
-                </button>
-              </div>
-
-              <div className="login-security-notice">
-                <ShieldCheckIcon className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Protected by TLS session encryption &amp; audit logging</span>
-              </div>
+              <button
+                type="button"
+                onClick={() => fillDemo('demo', 'demo123')}
+                className="demo-btn"
+              >
+                <strong>demo</strong> / demo123
+              </button>
             </div>
           </div>
         </div>
@@ -778,4 +603,5 @@ function ModernLoginPage({ onLogin, error }) {
     </div>
   )
 }
+
 
