@@ -418,22 +418,29 @@ def _seed_env_users() -> None:
             ))
         print(f"[INFO] Created user '{username}' ({full_name})")
 
-    # 4. Seed initial system_auth_config in database if empty
+    # 4. Seed any env-configured Gmail OTP accounts (EMAIL, EMAIL_1..15) missing from system_auth_config
     try:
-        with SessionLocal.begin() as session:
-            count = session.scalar(select(func.count(SystemAuthConfig.id)))
-            if count == 0:
-                from backend.config import EMAIL, APP_PASSWORD, MOBILE
-                if EMAIL and APP_PASSWORD:
+        env_accounts = _collect_env_auth_accounts()
+        if env_accounts:
+            with SessionLocal.begin() as session:
+                existing_emails = {
+                    (e or "").strip().lower()
+                    for e in session.scalars(select(SystemAuthConfig.email)).all()
+                }
+                for acc in env_accounts:
+                    clean_e = acc["email"].strip().lower()
+                    if clean_e in existing_emails:
+                        continue
                     session.add(SystemAuthConfig(
-                        email=EMAIL.strip(),
-                        app_password=APP_PASSWORD.strip(),
-                        mobile=MOBILE.strip() if MOBILE else "",
+                        email=acc["email"],
+                        app_password=acc["app_password"],
+                        mobile=acc["mobile"],
                         is_active=True,
-                        updated_by="initial_seed",
+                        updated_by="env_seed",
                         updated_at=datetime.now(timezone.utc)
                     ))
-                    print(f"[INFO] Seeded initial OTP auth credentials in database for '{EMAIL}'")
+                    existing_emails.add(clean_e)
+                    print(f"[INFO] Seeded OTP auth credentials in database for '{acc['email']}'")
     except Exception as e:
         print(f"[WARN] Error seeding system_auth_config: {e}")
 
@@ -903,9 +910,56 @@ def get_user_scrape_quota_info(username: str) -> dict:
 
 # ---- Dynamic Gmail OTP Multi-Account Pool & Rotation ----
 
+def _get_env_val_flexible(candidate_keys: list[str]) -> str:
+    """Return the first non-empty environment variable matching any candidate key."""
+    for key in candidate_keys:
+        val = os.getenv(key)
+        if val is not None and str(val).strip():
+            return str(val).strip().strip("\"' \t\r\n")
+        for env_k, env_v in os.environ.items():
+            if env_k.strip().upper() == key.strip().upper() and env_v is not None and str(env_v).strip():
+                return str(env_v).strip().strip("\"' \t\r\n")
+    return ""
+
+
+def _collect_env_auth_accounts() -> list[dict]:
+    """Collect configured Gmail OTP accounts from env (EMAIL, EMAIL_1..15) with non-empty passwords."""
+    from backend.config import EMAIL, APP_PASSWORD, MOBILE
+    collected = []
+    seen = set()
+
+    for idx in [None] + list(range(1, 16)):
+        if idx is None:
+            em = _get_env_val_flexible(["EMAIL", "GMAIL", "MAIL"]) or (EMAIL or "").strip()
+            pw = _get_env_val_flexible(["APP_PASSWORD", "APP_PASSCODE", "PASSCODE", "PASSWORD", "APP_PASS", "PASS"]) or (APP_PASSWORD or "").strip()
+            mob = _get_env_val_flexible(["MOBILE", "PHONE"]) or (MOBILE or "").strip()
+        else:
+            em = _get_env_val_flexible([f"EMAIL_{idx}", f"EMAIL{idx}", f"GMAIL_{idx}", f"GMAIL{idx}", f"MAIL_{idx}"])
+            pw = _get_env_val_flexible([
+                f"APP_PASSWORD_{idx}", f"APP_PASSWORD{idx}",
+                f"APP_PASSCODE_{idx}", f"APP_PASSCODE{idx}",
+                f"PASSCODE_{idx}", f"PASSCODE{idx}",
+                f"PASSWORD_{idx}", f"PASSWORD{idx}",
+                f"APP_PASS_{idx}", f"APP_PASS{idx}",
+                f"PASS_{idx}", f"PASS{idx}",
+            ])
+            mob = _get_env_val_flexible([f"MOBILE_{idx}", f"MOBILE{idx}", f"PHONE_{idx}"])
+
+        clean_e = em.strip().lower()
+        clean_p = pw.strip()
+        if clean_e and clean_p and clean_e not in seen:
+            seen.add(clean_e)
+            collected.append({
+                "email": em.strip(),
+                "app_password": clean_p,
+                "mobile": mob.strip(),
+            })
+
+    return collected
+
+
 def get_all_auth_configs() -> list[dict]:
     """Retrieve all Gmail OTP credentials with cooldown status and masked passwords."""
-    from backend.config import EMAIL, APP_PASSWORD, MOBILE
     now = datetime.now(timezone.utc)
     results = []
     try:
@@ -938,21 +992,22 @@ def get_all_auth_configs() -> list[dict]:
         print(f"[WARN] Error fetching auth configs: {e}")
 
     # Fallback to .env representation if database pool is empty
-    if not results and EMAIL and APP_PASSWORD:
-        raw_pass = APP_PASSWORD.strip()
-        masked_pass = f"•••• •••• •••• {raw_pass[-4:]}" if len(raw_pass) >= 4 else "••••••••"
-        results.append({
-            "id": 0,
-            "email": EMAIL.strip(),
-            "mobile": MOBILE or "",
-            "app_password_masked": masked_pass,
-            "is_active": True,
-            "cooldown_until": None,
-            "cooldown_remaining_sec": 0,
-            "last_used": None,
-            "updated_at": None,
-            "updated_by": "env"
-        })
+    if not results:
+        for acc in _collect_env_auth_accounts():
+            raw_pass = acc["app_password"]
+            masked_pass = f"•••• •••• •••• {raw_pass[-4:]}" if len(raw_pass) >= 4 else "••••••••"
+            results.append({
+                "id": 0,
+                "email": acc["email"],
+                "mobile": acc["mobile"],
+                "app_password_masked": masked_pass,
+                "is_active": True,
+                "cooldown_until": None,
+                "cooldown_remaining_sec": 0,
+                "last_used": None,
+                "updated_at": None,
+                "updated_by": "env"
+            })
 
     return results
 
@@ -963,12 +1018,13 @@ def get_available_auth_configs() -> list[dict]:
     Accounts ready right now (0s cooldown) are prioritized first (sorted by least recently used),
     followed by accounts currently cooling down (sorted by nearest cooldown expiry).
     """
-    from backend.config import EMAIL, APP_PASSWORD, MOBILE
     now = datetime.now(timezone.utc)
     accounts = []
+    db_has_any_rows = False
 
     try:
         with SessionLocal() as session:
+            db_has_any_rows = (session.scalar(select(func.count(SystemAuthConfig.id))) or 0) > 0
             rows = session.scalars(
                 select(SystemAuthConfig).where(SystemAuthConfig.is_active == True)
             ).all()
@@ -999,16 +1055,17 @@ def get_available_auth_configs() -> list[dict]:
     except Exception as e:
         print(f"[WARN] Error loading available auth configs: {e}")
 
-    if not accounts and EMAIL and APP_PASSWORD:
-        accounts.append({
-            "id": 0,
-            "email": EMAIL.strip(),
-            "app_password": APP_PASSWORD.strip(),
-            "mobile": (MOBILE or "").strip(),
-            "cooldown_remaining_sec": 0,
-            "last_used": datetime.min.replace(tzinfo=timezone.utc),
-            "is_custom": False
-        })
+    if not accounts and not db_has_any_rows:
+        for acc in _collect_env_auth_accounts():
+            accounts.append({
+                "id": 0,
+                "email": acc["email"],
+                "app_password": acc["app_password"],
+                "mobile": acc["mobile"],
+                "cooldown_remaining_sec": 0,
+                "last_used": datetime.min.replace(tzinfo=timezone.utc),
+                "is_custom": False
+            })
 
     ready_accounts = [a for a in accounts if a["cooldown_remaining_sec"] == 0]
     cooling_accounts = [a for a in accounts if a["cooldown_remaining_sec"] > 0]
