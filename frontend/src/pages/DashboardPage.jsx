@@ -99,7 +99,7 @@ export default function DashboardPage({
 
           <div className="hero-actions">
             <a
-              href="https://trademark-data-journal-frontend.onrender.com/"
+              href="https://trademark-journal-app-production.up.railway.app/"
               target="_blank"
               rel="noopener noreferrer"
               className="btn-hero-secondary !bg-indigo-600/30 hover:!bg-indigo-600/50 !border-indigo-400/40 text-white shadow-lg flex items-center space-x-2"
