@@ -25,7 +25,7 @@ from app.config import (
     MOBILE,
 )
 from app.database import get_db_context
-from app.models.db_models import SystemAuthConfig
+from app.models.db_models import SystemAuthConfig, PortalSession
 from app.logger import scraper_logger
 from app.exceptions import (
     TrademarkApiException,
@@ -40,6 +40,134 @@ _save_lock = threading.RLock()
 _account_cooldowns: Dict[str, datetime] = {}
 _account_last_used: Dict[str, datetime] = {}
 _last_active_email: Optional[str] = None
+_last_db_session_sync_check: float = 0.0
+
+
+def _save_shared_portal_session(cookies_data: Dict[str, Any], session_key: str = "active") -> None:
+    """Mirrors active IP India session cookies & metadata into shared PostgreSQL `portal_sessions` table."""
+    cookies = cookies_data.get("cookies") or {}
+    if not cookies:
+        return
+    saved_at = float(cookies_data.get("saved_at") or cookies_data.get("created_at") or time.time())
+    activated_at = float(cookies_data.get("activated_at") or time.time())
+    user_agent = str(cookies_data.get("user_agent") or "")[:512]
+    account_email = str(cookies_data.get("account_email") or cookies_data.get("email") or "")[:128]
+    antiforgery_token = cookies_data.get("antiforgery_token") or None
+    public_key = cookies_data.get("public_key") or None
+    try:
+        with get_db_context() as db:
+            row = db.get(PortalSession, session_key)
+            if row:
+                row.cookies = cookies
+                row.user_agent = user_agent
+                row.account_email = account_email
+                row.antiforgery_token = antiforgery_token
+                row.public_key = public_key
+                row.saved_at = saved_at
+                row.activated_at = activated_at
+                row.updated_at = datetime.now(timezone.utc)
+            else:
+                db.add(PortalSession(
+                    session_key=session_key,
+                    cookies=cookies,
+                    user_agent=user_agent,
+                    account_email=account_email,
+                    antiforgery_token=antiforgery_token,
+                    public_key=public_key,
+                    saved_at=saved_at,
+                    activated_at=activated_at,
+                    updated_at=datetime.now(timezone.utc),
+                ))
+            db.commit()
+    except Exception as e:
+        scraper_logger.debug(f"Notice syncing active session to shared portal_sessions table: {e}")
+
+
+def _load_shared_portal_session(session_key: str = "active") -> Optional[Dict[str, Any]]:
+    """Reads shared active IP India session from PostgreSQL if valid and unexpired."""
+    try:
+        with get_db_context() as db:
+            row = db.get(PortalSession, session_key)
+            if not row or not row.cookies:
+                return None
+            saved_at = float(row.saved_at or 0.0)
+            if saved_at <= 0 or (time.time() - saved_at) >= COOKIE_EXPIRE_SECONDS:
+                return None
+            return {
+                "cookies": dict(row.cookies),
+                "user_agent": row.user_agent or "",
+                "saved_at": saved_at,
+                "created_at": saved_at,
+                "activated_at": float(row.activated_at or saved_at),
+                "email": row.account_email or "",
+                "account_email": row.account_email or "",
+                "antiforgery_token": row.antiforgery_token or "",
+                "public_key": row.public_key or "",
+            }
+    except Exception as e:
+        scraper_logger.debug(f"Notice reading shared portal_sessions table: {e}")
+        return None
+
+
+def _clear_shared_portal_session(force: bool = False, session_key: str = "active") -> None:
+    """Removes shared active session from PostgreSQL when invalidated."""
+    try:
+        with get_db_context() as db:
+            row = db.get(PortalSession, session_key)
+            if not row:
+                return
+            activated_at = float(row.activated_at or row.saved_at or 0.0)
+            if not force and activated_at > 0 and (time.time() - activated_at) < 45.0:
+                return
+            db.delete(row)
+            db.commit()
+    except Exception as e:
+        scraper_logger.debug(f"Notice clearing shared portal_sessions table: {e}")
+
+
+def _sync_db_session_to_local_file() -> Optional[Dict[str, Any]]:
+    """
+    Hydrates local cookies.json from shared PostgreSQL `portal_sessions` if local
+    file is missing, expired, or older than the DB session.
+    """
+    db_sess = _load_shared_portal_session()
+    if not db_sess:
+        return None
+
+    local_saved_at = 0.0
+    local_valid = False
+    if os.path.exists(COOKIES_FILE):
+        try:
+            with open(COOKIES_FILE, "r", encoding="utf-8") as f:
+                local_data = json.load(f)
+            local_saved_at = float(local_data.get("saved_at") or local_data.get("created_at") or 0.0)
+            local_valid = local_saved_at > 0 and (time.time() - local_saved_at) < COOKIE_EXPIRE_SECONDS
+        except Exception:
+            local_saved_at = 0.0
+            local_valid = False
+
+    if not local_valid or (db_sess["saved_at"] > local_saved_at + 2.0):
+        with _save_lock:
+            temp_file = COOKIES_FILE.with_suffix(".tmp")
+            with open(temp_file, "w", encoding="utf-8") as fp:
+                json.dump(db_sess, fp, ensure_ascii=False, indent=4)
+            os.replace(temp_file, COOKIES_FILE)
+
+            try:
+                import app.services.scraper_engine as se
+                aft = db_sess.get("antiforgery_token")
+                pk = db_sess.get("public_key")
+                if aft:
+                    se._global_cached_token = aft
+                    se._global_search_mode_initialized = True
+                if pk:
+                    se._global_cached_public_key = pk
+            except Exception:
+                pass
+        scraper_logger.info(
+            f"[SharedSession] Synced active IP India session ('{db_sess.get('email') or 'unknown'}') from PostgreSQL."
+        )
+    return db_sess
 
 
 def get_safe_tab_token(session: requests.Session) -> str:
@@ -334,19 +462,19 @@ def get_otp_from_gmail(
 
 
 def invalidate_cookies(reason: str = "EXPIRED", force: bool = False):
-    """Removes cached cookies.json to force fresh authentication and records session lifespan."""
+    """Removes cached cookies.json (and shared DB session) to force fresh authentication and records session lifespan."""
     try:
-        # Anti-storm guard: If session was created less than 45 seconds ago, do not destroy it unless force=True
+        # Anti-storm guard: If session was activated less than 45 seconds ago, do not destroy it unless force=True
         if not force and os.path.exists(COOKIES_FILE):
             try:
                 with open(COOKIES_FILE, "r", encoding="utf-8") as f:
                     cdata = json.load(f)
-                saved_at = cdata.get("saved_at") or cdata.get("created_at") or 0
-                age = time.time() - saved_at
+                ref_ts = cdata.get("activated_at") or cdata.get("saved_at") or cdata.get("created_at") or 0
+                age = time.time() - ref_ts
                 if age < 45.0:
                     scraper_logger.warning(
                         f"[AuthService] Ignored premature invalidate_cookies ({reason}): "
-                        f"Session created only {age:.1f}s ago. Preventing invalidation cascade storm."
+                        f"Session activated only {age:.1f}s ago. Preventing invalidation cascade storm."
                     )
                     return
             except Exception:
@@ -356,6 +484,7 @@ def invalidate_cookies(reason: str = "EXPIRED", force: bool = False):
         if os.path.exists(COOKIES_FILE):
             os.remove(COOKIES_FILE)
             scraper_logger.info(f"Invalidated cached active session cookies (Reason: {reason}).")
+        _clear_shared_portal_session(force=force)
         try:
             import app.services.scraper_engine as se
             se.reset_global_cache()
@@ -376,16 +505,26 @@ def invalidate_standby_cookies():
 
 
 def is_cookie_valid() -> bool:
-    """Checks if cookies.json exists and is within the expiration window."""
-    if not os.path.exists(COOKIES_FILE):
-        return False
-    try:
-        with open(COOKIES_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        saved_at = data.get("saved_at") or data.get("created_at") or 0
-        return (time.time() - saved_at) < COOKIE_EXPIRE_SECONDS
-    except Exception:
-        return False
+    """Checks if cookies.json (or shared PostgreSQL portal_sessions) exists and is within the expiration window."""
+    global _last_db_session_sync_check
+    local_ok = False
+    if os.path.exists(COOKIES_FILE):
+        try:
+            with open(COOKIES_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            saved_at = data.get("saved_at") or data.get("created_at") or 0
+            local_ok = (time.time() - saved_at) < COOKIE_EXPIRE_SECONDS
+        except Exception:
+            local_ok = False
+
+    now_ts = time.time()
+    if not local_ok or (now_ts - _last_db_session_sync_check >= 5.0):
+        _last_db_session_sync_check = now_ts
+        db_sess = _sync_db_session_to_local_file()
+        if db_sess is not None:
+            return True
+
+    return local_ok
 
 
 def is_standby_cookie_valid() -> bool:
@@ -402,7 +541,9 @@ def is_standby_cookie_valid() -> bool:
 
 
 def get_active_session_info() -> Dict[str, Any]:
-    """Retrieves metadata from active cookies.json."""
+    """Retrieves metadata from active cookies.json (hydrating from shared DB if missing)."""
+    if not os.path.exists(COOKIES_FILE):
+        _sync_db_session_to_local_file()
     if not os.path.exists(COOKIES_FILE):
         return {}
     try:
@@ -733,6 +874,7 @@ def _authenticate_single_account_worker(
                     "user_agent": headers.get('User-Agent', ''),
                     "saved_at": time.time(),
                     "created_at": time.time(),
+                    "activated_at": time.time(),
                     "email": curr_email,
                     "account_email": curr_email,
                     "antiforgery_token": antiforgery_token,
@@ -743,6 +885,8 @@ def _authenticate_single_account_worker(
                 with open(temp_file, "w", encoding="utf-8") as fp:
                     json.dump(cookies_data, fp, ensure_ascii=False, indent=4)
                 os.replace(temp_file, target_file)
+                if not is_standby:
+                    _save_shared_portal_session(cookies_data)
 
                 # Record dynamic login latency metric for adaptive pre-warming
                 try:
@@ -828,10 +972,12 @@ def promote_standby_to_active() -> bool:
             record_session_end(reason="PROACTIVE_HOT_SWAP")
 
             # Atomic swap to active cookies
+            standby_data["activated_at"] = time.time()
             temp_file = COOKIES_FILE.with_suffix(".tmp")
             with open(temp_file, "w", encoding="utf-8") as fp:
                 json.dump(standby_data, fp, ensure_ascii=False, indent=4)
             os.replace(temp_file, COOKIES_FILE)
+            _save_shared_portal_session(standby_data)
 
             # Record account usage timestamp and active email
             mark_account_used(email_promoted)
@@ -971,16 +1117,19 @@ def load_or_refresh_cookies(
     Thread-safe with double-check locking.
     """
     with _auth_lock:
-        # Double-check lock: Even if force_refresh is True, if another thread literally JUST refreshed
+        _sync_db_session_to_local_file()
+
+        # Double-check lock: Even if force_refresh is True, if another thread or Dashboard literally JUST refreshed
         # the session (within last 25 seconds) and cookies are valid, reuse it to avoid duplicate race storms!
         if os.path.exists(COOKIES_FILE):
             try:
                 with open(COOKIES_FILE, "r", encoding="utf-8") as f:
                     cdata = json.load(f)
                 saved_at = cdata.get("saved_at") or cdata.get("created_at") or 0
-                cookie_age = time.time() - saved_at
+                activated_at = cdata.get("activated_at") or saved_at
+                cookie_age = time.time() - activated_at
 
-                if is_cookie_valid() and (not force_refresh or cookie_age < 25.0):
+                if (time.time() - saved_at) < COOKIE_EXPIRE_SECONDS and (not force_refresh or cookie_age < 25.0):
                     cookie_map = cdata.get("cookies", {})
                     session.cookies.clear()
                     session.cookies.update(cookie_map)
@@ -1008,6 +1157,9 @@ def load_or_refresh_cookies(
                     return session
             except Exception as e:
                 scraper_logger.warning(f"Failed to load cached cookies: {e}")
+
+        if force_refresh:
+            invalidate_cookies(reason="FORCED_REFRESH", force=True)
 
         # Perform dual-racing authentication
         cookies = login(session)

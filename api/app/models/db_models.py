@@ -4,6 +4,7 @@ from sqlalchemy import (
     DateTime,
     Integer,
     BigInteger,
+    Float,
     String,
     Text,
     Date,
@@ -195,4 +196,23 @@ class SystemAuthConfig(Base):
     last_used: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
     updated_by: Mapped[Optional[str]] = mapped_column(String(64), default="")
+
+
+# ===========================================================================
+# 5. SHARED IP INDIA PORTAL SESSION (SHARED ACROSS DASHBOARD UI & API)
+# ===========================================================================
+
+class PortalSession(Base):
+    """Shared active IP India portal cookies & session metadata stored in PostgreSQL."""
+    __tablename__ = "portal_sessions"
+
+    session_key: Mapped[str] = mapped_column(String(32), primary_key=True, default="active")
+    cookies: Mapped[dict] = mapped_column(JSON, nullable=False)
+    user_agent: Mapped[str] = mapped_column(String(512), default="")
+    account_email: Mapped[str] = mapped_column(String(128), default="")
+    antiforgery_token: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    public_key: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    saved_at: Mapped[float] = mapped_column(Float, default=0.0)
+    activated_at: Mapped[float] = mapped_column(Float, default=0.0)
+    updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 

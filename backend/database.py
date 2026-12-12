@@ -1,11 +1,12 @@
 """PostgreSQL persistence for queue records, extracted trademark data, and users."""
 import json
 import os
+import time
 from datetime import datetime, timezone, timedelta
 
 import bcrypt
 import pandas as pd
-from sqlalchemy import DateTime, Integer, LargeBinary, String, create_engine, func, select, JSON
+from sqlalchemy import DateTime, Float, Integer, LargeBinary, String, Text, create_engine, func, select, JSON
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 from backend.config import DATABASE_URL, INPUT_EXCEL_PATH, OUTPUT_JSON_PATH
@@ -101,6 +102,21 @@ class ScraperStatus(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
 
+class PortalSession(Base):
+    """Shared active IP India portal cookies & session metadata across Dashboard and API."""
+    __tablename__ = "portal_sessions"
+
+    session_key: Mapped[str] = mapped_column(String(32), primary_key=True, default="active")
+    cookies: Mapped[dict] = mapped_column(JSON, nullable=False)
+    user_agent: Mapped[str] = mapped_column(String(512), default="")
+    account_email: Mapped[str] = mapped_column(String(128), default="")
+    antiforgery_token: Mapped[str] = mapped_column(Text, nullable=True)
+    public_key: Mapped[str] = mapped_column(Text, nullable=True)
+    saved_at: Mapped[float] = mapped_column(Float, default=0.0)
+    activated_at: Mapped[float] = mapped_column(Float, default=0.0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+
 # Configure SQLAlchemy Engine
 if DATABASE_URL.startswith("sqlite"):
     engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
@@ -190,6 +206,9 @@ def _auto_migrate() -> None:
                 conn.execute(text("ALTER TABLE system_auth_config ADD COLUMN last_used TIMESTAMP WITH TIME ZONE"))
             if "updated_by" not in auth_cols:
                 conn.execute(text("ALTER TABLE system_auth_config ADD COLUMN updated_by VARCHAR(64) DEFAULT ''"))
+
+    if "portal_sessions" not in insp.get_table_names():
+        PortalSession.__table__.create(engine)
 
     # Add stop_requested column to scraper_status if missing
     if "scraper_status" in insp.get_table_names():
@@ -1147,3 +1166,87 @@ def get_system_stats_admin() -> dict:
             "otp_email": otp_email,
             "auth_source": f"{len(active_cfgs)} Active Gmail Accounts (Pool)"
         }
+
+
+# ---- Shared IP India Portal Session Store (Syncs Dashboard UI & API) ----
+
+def get_shared_portal_session(max_age_seconds: float, session_key: str = "active") -> dict | None:
+    """Retrieve the shared active IP India portal session from PostgreSQL if not expired."""
+    try:
+        with SessionLocal() as session:
+            row = session.get(PortalSession, session_key)
+            if not row or not row.cookies:
+                return None
+            saved_at = float(row.saved_at or 0.0)
+            if saved_at <= 0 or (time.time() - saved_at) >= max_age_seconds:
+                return None
+            return {
+                "cookies": dict(row.cookies),
+                "user_agent": row.user_agent or "",
+                "account_email": row.account_email or "",
+                "email": row.account_email or "",
+                "antiforgery_token": row.antiforgery_token or "",
+                "public_key": row.public_key or "",
+                "saved_at": saved_at,
+                "created_at": saved_at,
+                "activated_at": float(row.activated_at or saved_at),
+            }
+    except Exception as e:
+        print(f"[WARN] Error reading shared portal session: {e}")
+        return None
+
+
+def save_shared_portal_session(cookies_data: dict, session_key: str = "active") -> None:
+    """Persist active IP India portal cookies & metadata to PostgreSQL for both Dashboard and API."""
+    cookies = cookies_data.get("cookies") or {}
+    if not cookies:
+        return
+    saved_at = float(cookies_data.get("saved_at") or cookies_data.get("created_at") or time.time())
+    activated_at = float(cookies_data.get("activated_at") or time.time())
+    user_agent = str(cookies_data.get("user_agent") or "")[:512]
+    account_email = str(cookies_data.get("account_email") or cookies_data.get("email") or "")[:128]
+    antiforgery_token = cookies_data.get("antiforgery_token") or None
+    public_key = cookies_data.get("public_key") or None
+    try:
+        with SessionLocal.begin() as session:
+            row = session.get(PortalSession, session_key)
+            if row:
+                row.cookies = cookies
+                row.user_agent = user_agent
+                row.account_email = account_email
+                row.antiforgery_token = antiforgery_token
+                row.public_key = public_key
+                row.saved_at = saved_at
+                row.activated_at = activated_at
+                row.updated_at = datetime.now(timezone.utc)
+            else:
+                session.add(PortalSession(
+                    session_key=session_key,
+                    cookies=cookies,
+                    user_agent=user_agent,
+                    account_email=account_email,
+                    antiforgery_token=antiforgery_token,
+                    public_key=public_key,
+                    saved_at=saved_at,
+                    activated_at=activated_at,
+                    updated_at=datetime.now(timezone.utc),
+                ))
+    except Exception as e:
+        print(f"[WARN] Error saving shared portal session: {e}")
+
+
+def clear_shared_portal_session(force: bool = False, min_guard_seconds: float = 25.0, session_key: str = "active") -> bool:
+    """Clear shared active portal session unless it was freshly activated within min_guard_seconds."""
+    try:
+        with SessionLocal.begin() as session:
+            row = session.get(PortalSession, session_key)
+            if not row:
+                return True
+            activated_at = float(row.activated_at or row.saved_at or 0.0)
+            if not force and activated_at > 0 and (time.time() - activated_at) < min_guard_seconds:
+                return False
+            session.delete(row)
+            return True
+    except Exception as e:
+        print(f"[WARN] Error clearing shared portal session: {e}")
+        return True

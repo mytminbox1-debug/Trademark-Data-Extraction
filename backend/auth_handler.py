@@ -2,6 +2,7 @@ import os
 import re
 import time
 import json
+import threading
 import requests
 from imap_tools import MailBox, AND
 from backend.config import BASE_URL, COOKIES_FILE, COOKIE_EXPIRE_SECONDS, IMAP_TIMEOUT_SECONDS
@@ -9,8 +10,13 @@ from backend.database import (
     get_available_auth_configs,
     mark_auth_config_cooldown,
     mark_auth_config_used,
+    get_shared_portal_session,
+    save_shared_portal_session,
+    clear_shared_portal_session,
 )
 from backend.captcha_solver import solve_math_captcha
+
+_auth_lock = threading.RLock()
 
 
 def log_message(msg: str, app_no: str = None, username: str = ""):
@@ -102,9 +108,12 @@ def get_otp_from_gmail(email: str = "", app_password: str = "", timeout: int = I
     return ""
 
 
-def invalidate_cookies():
-    """Removes cached cookies.json to force re-authentication on the next request."""
+def invalidate_cookies(force: bool = False):
+    """Removes cached cookies.json and shared DB session to force re-authentication on the next request."""
     try:
+        cleared_db = clear_shared_portal_session(force=force, min_guard_seconds=25.0)
+        if not force and not cleared_db:
+            return
         if os.path.exists(COOKIES_FILE):
             os.remove(COOKIES_FILE)
     except Exception:
@@ -340,16 +349,22 @@ def login(session: requests.Session, username: str = "", retry_count: int = 0, m
                     if tab_token:
                         cookies_dict["TabToken"] = tab_token
 
+                    now_ts = time.time()
                     cookies_data = {
                         "cookies": cookies_dict,
-                        "created_at": time.time(),
-                        "account_email": curr_email
+                        "user_agent": headers['User-Agent'],
+                        "created_at": now_ts,
+                        "saved_at": now_ts,
+                        "activated_at": now_ts,
+                        "account_email": curr_email,
+                        "email": curr_email,
                     }
 
                     with open(COOKIES_FILE, "w", encoding='utf-8') as fp:
                         json.dump(cookies_data, fp, ensure_ascii=False, indent=4)
+                    save_shared_portal_session(cookies_data)
 
-                    log_message("[SUCCESS] 🟢 Fresh session cookies extracted and saved!", username=username)
+                    log_message("[SUCCESS] 🟢 Fresh session cookies extracted and saved to shared session store!", username=username)
                     return cookies_dict
 
             except Exception as acc_ex:
@@ -369,40 +384,64 @@ def login(session: requests.Session, username: str = "", retry_count: int = 0, m
         return {}
 
 
+def _apply_cookies_to_session(session: requests.Session, global_headers: dict, data_dic: dict) -> dict:
+    old_cookies = data_dic.get("cookies") or {}
+    session.cookies.clear()
+    session.cookies.update(old_cookies)
+    global_headers['Tab-Token'] = old_cookies.get('TabToken', '')
+    ua = data_dic.get("user_agent")
+    if ua:
+        global_headers['User-Agent'] = ua
+    return old_cookies
+
+
 def load_or_refresh_cookies(session: requests.Session, global_headers: dict, username: str = "", force_refresh: bool = False) -> dict:
     """
-    Loads active session cookies from cookies.json or triggers login() if expired or force_refresh is requested.
-    Updates session cookie jar and global headers with TabToken.
+    Loads active session cookies from shared PostgreSQL `portal_sessions` (maintained by API/Dashboard)
+    or triggers login() if expired or force_refresh is requested.
+    Updates session cookie jar and global headers with matching TabToken and User-Agent.
     """
-    try:
-        if force_refresh:
-            invalidate_cookies()
+    with _auth_lock:
+        try:
+            if force_refresh:
+                shared_recent = get_shared_portal_session(COOKIE_EXPIRE_SECONDS)
+                if shared_recent and (time.time() - float(shared_recent.get("activated_at") or 0.0)) < 25.0:
+                    log_message("[INFO] 🔵 Reusing freshly activated shared IP India session (skipping duplicate login).", username=username)
+                    return _apply_cookies_to_session(session, global_headers, shared_recent)
+                invalidate_cookies(force=True)
 
-        if not force_refresh and os.path.exists(COOKIES_FILE):
-            with open(COOKIES_FILE, "r", encoding="utf-8") as fp:
-                data_dic = json.load(fp)
+            # 1. Check shared PostgreSQL portal_sessions first (zero-OTP reuse of API/Dashboard session)
+            shared_data = get_shared_portal_session(COOKIE_EXPIRE_SECONDS)
+            if shared_data and shared_data.get("cookies"):
+                try:
+                    with open(COOKIES_FILE, "w", encoding="utf-8") as fp:
+                        json.dump(shared_data, fp, ensure_ascii=False, indent=4)
+                except Exception:
+                    pass
+                return _apply_cookies_to_session(session, global_headers, shared_data)
 
-            cookies_created_at = data_dic.get("created_at", 0)
-            old_cookies = data_dic.get("cookies") or {}
-            is_expired = (time.time() - cookies_created_at) > COOKIE_EXPIRE_SECONDS
+            # 2. Authenticate fresh and publish to shared PostgreSQL session store
+            log_message("[INFO] 🔵 Shared session expired or missing. Initializing fresh authentication...", username=username)
+            new_cookies = login(session, username=username)
+            if not new_cookies:
+                raise ValueError("login() failed to return valid session cookies.")
 
-            if not is_expired and old_cookies:
-                session.cookies.update(old_cookies)
-                global_headers['Tab-Token'] = old_cookies.get('TabToken', '')
-                return old_cookies
+            fresh_data = get_shared_portal_session(COOKIE_EXPIRE_SECONDS)
+            if fresh_data and fresh_data.get("cookies"):
+                return _apply_cookies_to_session(session, global_headers, fresh_data)
 
-        log_message("[INFO] 🔵 Session cookies expired or missing. Initializing fresh authentication...", username=username)
-        new_cookies = login(session, username=username)
-        if not new_cookies:
-            raise ValueError("login() failed to return valid session cookies.")
+            if os.path.exists(COOKIES_FILE):
+                with open(COOKIES_FILE, "r", encoding="utf-8") as fp:
+                    local_data = json.load(fp)
+                return _apply_cookies_to_session(session, global_headers, local_data)
 
-        session.cookies.clear()
-        session.cookies.update(new_cookies)
-        global_headers['Tab-Token'] = new_cookies.get('TabToken', '')
-        return new_cookies
+            session.cookies.clear()
+            session.cookies.update(new_cookies)
+            global_headers['Tab-Token'] = new_cookies.get('TabToken', '')
+            return new_cookies
 
-    except Exception as e:
-        if "paused" in str(e) or "ScraperStoppedException" in type(e).__name__:
+        except Exception as e:
+            if "paused" in str(e) or "ScraperStoppedException" in type(e).__name__:
+                raise e
+            log_message(f"[ERROR] 🔴 Session cookie management error: {e}", username=username)
             raise e
-        log_message(f"[ERROR] 🔴 Session cookie management error: {e}", username=username)
-        raise e

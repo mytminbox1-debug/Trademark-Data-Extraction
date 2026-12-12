@@ -291,8 +291,8 @@ class SessionDaemon:
 
         while self._running:
             try:
-                active_age = self._get_cookie_age(COOKIES_FILE)
                 active_valid = is_cookie_valid()
+                active_age = self._get_cookie_age(COOKIES_FILE)
                 standby_valid = is_standby_cookie_valid()
 
                 # Self-Adaptive Dynamic Thresholds
