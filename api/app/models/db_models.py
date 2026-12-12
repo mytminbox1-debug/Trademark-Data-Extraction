@@ -8,6 +8,7 @@ from sqlalchemy import (
     Text,
     Date,
     JSON,
+    Boolean,
     ForeignKey,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -175,4 +176,23 @@ class JournalTrademark(Base):
 
     journal: Mapped["Journal"] = relationship("Journal", back_populates="trademarks")
     pdf_file: Mapped["JournalPDFFile"] = relationship("JournalPDFFile", back_populates="trademarks")
+
+
+# ===========================================================================
+# 4. SHARED GMAIL OTP AUTH POOL (MANAGED VIA DASHBOARD UI & USED BY API)
+# ===========================================================================
+
+class SystemAuthConfig(Base):
+    """Shared Gmail OTP credentials pool stored in PostgreSQL for both Dashboard UI and API."""
+    __tablename__ = "system_auth_config"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    email: Mapped[str] = mapped_column(String(128), nullable=False)
+    app_password: Mapped[str] = mapped_column(String(128), nullable=False)
+    mobile: Mapped[Optional[str]] = mapped_column(String(32), default="")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    cooldown_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
+    updated_by: Mapped[Optional[str]] = mapped_column(String(64), default="")
 

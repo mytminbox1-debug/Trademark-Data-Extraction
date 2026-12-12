@@ -11,7 +11,7 @@ import requests
 import urllib3
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 from imap_tools import MailBox, AND
-from sqlalchemy import select
+from sqlalchemy import select, func
 
 from app.config import (
     PROJECT_ROOT,
@@ -24,6 +24,8 @@ from app.config import (
     APP_PASSWORD,
     MOBILE,
 )
+from app.database import get_db_context
+from app.models.db_models import SystemAuthConfig
 from app.logger import scraper_logger
 from app.exceptions import (
     TrademarkApiException,
@@ -69,25 +71,79 @@ def _get_env_val_flexible(candidate_keys: List[str]) -> str:
     return ""
 
 
+def _ensure_utc(dt: Optional[datetime]) -> Optional[datetime]:
+    """Normalizes naive datetimes (e.g., from SQLite) to UTC-aware datetimes."""
+    if dt is None:
+        return None
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
 def get_all_auth_accounts() -> List[Dict[str, Any]]:
     """
-    Retrieves list of active Gmail auth configurations from .env and environment variables.
-    Supports multi-account setup (EMAIL, EMAIL_1, EMAIL_2, ..., EMAIL_15).
-    Accepts various passcode aliases: APP_PASSWORD, APP_PASSCODE, PASSCODE, PASSWORD.
-    Sorted by Least-Recently-Used (LRU) and cooldown to guarantee fair rotation.
-    Dynamically hot-reloads .env on every call so live updates apply instantly without server restart.
+    Retrieves list of active Gmail auth configurations, prioritizing the shared
+    `system_auth_config` database table (managed from Dashboard Admin UI) and
+    falling back to .env / environment variables (`EMAIL`, `EMAIL_1`..`EMAIL_15`).
+    Sorted by cooldown remaining (0s first) and Least-Recently-Used (LRU).
     """
     try:
         from dotenv import load_dotenv
-        load_dotenv(dotenv_path=PROJECT_ROOT / ".env", override=True)
+        load_dotenv(dotenv_path=PROJECT_ROOT / ".env", override=False)
+        load_dotenv(dotenv_path=PROJECT_ROOT.parent / ".env", override=False)
     except Exception:
         pass
 
     accounts = []
     seen_emails = set()
+    db_managed_emails = set()
     now = datetime.now(timezone.utc)
+    default_last_used = datetime(2000, 1, 1, tzinfo=timezone.utc)
 
-    # Indices to check: 0 (primary EMAIL), then 1 through 15
+    # 1. Load shared credentials managed via Dashboard UI (`system_auth_config` table)
+    try:
+        with get_db_context() as db:
+            rows = db.scalars(select(SystemAuthConfig).order_by(SystemAuthConfig.id.asc())).all()
+            for r in rows:
+                raw_email = (r.email or "").strip()
+                clean_e = raw_email.lower()
+                if not clean_e:
+                    continue
+                db_managed_emails.add(clean_e)
+
+                if not r.is_active:
+                    continue
+
+                raw_pass = (r.app_password or "").strip()
+                if not raw_pass or clean_e in seen_emails:
+                    continue
+
+                seen_emails.add(clean_e)
+
+                db_cd = _ensure_utc(r.cooldown_until)
+                mem_cd = _ensure_utc(_account_cooldowns.get(clean_e))
+                cooldown_until = max((c for c in (db_cd, mem_cd) if c is not None), default=None)
+                cooldown_sec = 0
+                if cooldown_until:
+                    diff = (cooldown_until - now).total_seconds()
+                    if diff > 0:
+                        cooldown_sec = int(diff)
+
+                db_lu = _ensure_utc(r.last_used)
+                mem_lu = _ensure_utc(_account_last_used.get(clean_e))
+                last_used_dt = max((t for t in (db_lu, mem_lu) if t is not None), default=default_last_used)
+
+                accounts.append({
+                    "id": len(accounts) + 1,
+                    "email": raw_email,
+                    "app_password": raw_pass,
+                    "mobile": (r.mobile or "").strip(),
+                    "cooldown_remaining_sec": cooldown_sec,
+                    "last_used_at": last_used_dt,
+                    "source": "database",
+                })
+    except Exception as e:
+        scraper_logger.warning(f"[AuthPool] Could not read shared system_auth_config table (using env fallback): {e}")
+
+    # 2. Fallback / supplement from environment variables (skip accounts already managed in DB)
     indices_to_check = [None] + list(range(1, 16))
 
     for idx in indices_to_check:
@@ -114,7 +170,7 @@ def get_all_auth_accounts() -> List[Dict[str, Any]]:
         mob = _get_env_val_flexible(mob_keys)
 
         clean_e = em.strip().lower()
-        if clean_e and clean_e not in seen_emails:
+        if clean_e and clean_e not in seen_emails and clean_e not in db_managed_emails:
             if not pw:
                 scraper_logger.warning(
                     f"[AuthPool] {display_label} has email '{em}' set in environment, but password/passcode is EMPTY or MISSING! "
@@ -123,14 +179,14 @@ def get_all_auth_accounts() -> List[Dict[str, Any]]:
                 continue
 
             seen_emails.add(clean_e)
-            cooldown_until = _account_cooldowns.get(clean_e)
+            cooldown_until = _ensure_utc(_account_cooldowns.get(clean_e))
             cooldown_sec = 0
             if cooldown_until:
                 diff = (cooldown_until - now).total_seconds()
                 if diff > 0:
                     cooldown_sec = int(diff)
 
-            last_used_dt = _account_last_used.get(clean_e, datetime(2000, 1, 1, tzinfo=timezone.utc))
+            last_used_dt = _ensure_utc(_account_last_used.get(clean_e)) or default_last_used
 
             accounts.append({
                 "id": len(accounts) + 1,
@@ -138,7 +194,8 @@ def get_all_auth_accounts() -> List[Dict[str, Any]]:
                 "app_password": pw.strip(),
                 "mobile": mob.strip(),
                 "cooldown_remaining_sec": cooldown_sec,
-                "last_used_at": last_used_dt
+                "last_used_at": last_used_dt,
+                "source": "env",
             })
 
     # Sort accounts by: 1) cooldown remaining (0 first), 2) oldest last_used_at first (LRU Rotation)
@@ -147,16 +204,42 @@ def get_all_auth_accounts() -> List[Dict[str, Any]]:
 
 
 def mark_account_cooldown(email: str, cooldown_seconds: int = 90):
-    """Sets an in-memory cooldown on a Gmail account."""
+    """Sets cooldown on a Gmail account in both memory and shared DB table."""
     clean_e = email.strip().lower()
-    _account_cooldowns[clean_e] = datetime.now(timezone.utc) + timedelta(seconds=cooldown_seconds)
+    until = datetime.now(timezone.utc) + timedelta(seconds=cooldown_seconds)
+    _account_cooldowns[clean_e] = until
+    try:
+        with get_db_context() as db:
+            rows = db.scalars(
+                select(SystemAuthConfig).where(func.lower(SystemAuthConfig.email) == clean_e)
+            ).all()
+            for r in rows:
+                r.cooldown_until = until
+            if rows:
+                db.commit()
+    except Exception as e:
+        scraper_logger.debug(f"Notice syncing cooldown to DB for '{email}': {e}")
     scraper_logger.info(f"Marked account '{email}' on cooldown for {cooldown_seconds}s.")
 
 
 def mark_account_used(email: str):
-    """Updates last_used timestamp for an account."""
+    """Updates last_used timestamp for an account in both memory and shared DB table."""
     clean_e = email.strip().lower()
-    _account_last_used[clean_e] = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc)
+    _account_last_used[clean_e] = now
+    _account_cooldowns.pop(clean_e, None)
+    try:
+        with get_db_context() as db:
+            rows = db.scalars(
+                select(SystemAuthConfig).where(func.lower(SystemAuthConfig.email) == clean_e)
+            ).all()
+            for r in rows:
+                r.last_used = now
+                r.cooldown_until = None
+            if rows:
+                db.commit()
+    except Exception as e:
+        scraper_logger.debug(f"Notice syncing last_used to DB for '{email}': {e}")
 
 
 def test_gmail_imap_connection(email: str, app_password: str) -> Tuple[bool, str]:

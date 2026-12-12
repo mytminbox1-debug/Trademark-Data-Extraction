@@ -964,13 +964,17 @@ def get_available_auth_configs() -> list[dict]:
                     if diff > 0:
                         cooldown_sec = int(diff)
 
+                last_used_val = r.last_used
+                if last_used_val and not last_used_val.tzinfo:
+                    last_used_val = last_used_val.replace(tzinfo=timezone.utc)
+
                 accounts.append({
                     "id": r.id,
                     "email": r.email.strip(),
                     "app_password": r.app_password.strip(),
                     "mobile": (r.mobile or "").strip(),
                     "cooldown_remaining_sec": cooldown_sec,
-                    "last_used": r.last_used or datetime.min.replace(tzinfo=timezone.utc),
+                    "last_used": last_used_val or datetime.min.replace(tzinfo=timezone.utc),
                     "is_custom": True
                 })
     except Exception as e:
