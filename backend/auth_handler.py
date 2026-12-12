@@ -413,6 +413,9 @@ def load_or_refresh_cookies(session: requests.Session, global_headers: dict, use
             # 1. Check shared PostgreSQL portal_sessions first (zero-OTP reuse of API/Dashboard session)
             shared_data = get_shared_portal_session(COOKIE_EXPIRE_SECONDS)
             if shared_data and shared_data.get("cookies"):
+                age_sec = int(max(0, time.time() - float(shared_data.get("saved_at") or time.time())))
+                acc_email = shared_data.get("account_email") or shared_data.get("email") or "unknown"
+                log_message(f"[INFO] 🔵 Reusing shared IP India session from DB ('{acc_email}', age {age_sec}s).", username=username)
                 try:
                     with open(COOKIES_FILE, "w", encoding="utf-8") as fp:
                         json.dump(shared_data, fp, ensure_ascii=False, indent=4)

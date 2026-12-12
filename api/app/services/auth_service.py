@@ -79,8 +79,11 @@ def _save_shared_portal_session(cookies_data: Dict[str, Any], session_key: str =
                     updated_at=datetime.now(timezone.utc),
                 ))
             db.commit()
+        scraper_logger.info(
+            f"[SharedSession] Saved active IP India session ('{account_email or 'unknown'}') to shared database."
+        )
     except Exception as e:
-        scraper_logger.debug(f"Notice syncing active session to shared portal_sessions table: {e}")
+        scraper_logger.warning(f"[SharedSession] Failed saving active session to shared portal_sessions table: {e}")
 
 
 def _load_shared_portal_session(session_key: str = "active") -> Optional[Dict[str, Any]]:
@@ -105,7 +108,7 @@ def _load_shared_portal_session(session_key: str = "active") -> Optional[Dict[st
                 "public_key": row.public_key or "",
             }
     except Exception as e:
-        scraper_logger.debug(f"Notice reading shared portal_sessions table: {e}")
+        scraper_logger.warning(f"[SharedSession] Failed reading shared portal_sessions table: {e}")
         return None
 
 
@@ -122,7 +125,7 @@ def _clear_shared_portal_session(force: bool = False, session_key: str = "active
             db.delete(row)
             db.commit()
     except Exception as e:
-        scraper_logger.debug(f"Notice clearing shared portal_sessions table: {e}")
+        scraper_logger.warning(f"[SharedSession] Failed clearing shared portal_sessions table: {e}")
 
 
 def _sync_db_session_to_local_file() -> Optional[Dict[str, Any]]:

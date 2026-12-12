@@ -132,6 +132,8 @@ def init_db() -> None:
         try:
             with engine.connect() as conn:
                 pass
+            db_target = DATABASE_URL.split("@")[-1] if "@" in DATABASE_URL else "postgresql"
+            print(f"[INFO] Connected to PostgreSQL database ({db_target}).")
         except Exception as e:
             print(f"[WARN] Database connection failed ({e}). Falling back to local SQLite database.")
             from backend.config import PROJECT_ROOT
@@ -1288,6 +1290,7 @@ def save_shared_portal_session(cookies_data: dict, session_key: str = "active") 
                     activated_at=activated_at,
                     updated_at=datetime.now(timezone.utc),
                 ))
+        print(f"[INFO] [SharedSession] Saved active IP India session ('{account_email or 'unknown'}') to PostgreSQL.")
     except Exception as e:
         print(f"[WARN] Error saving shared portal session: {e}")
 

@@ -47,8 +47,11 @@ export default function App() {
   const [refreshing, setRefreshing] = useState(false)
   const [toast, setToast] = useState(null)
 
-  // Polling ref
+  // Polling & state comparison refs (avoids stale closure inside setInterval)
   const pollTimerRef = useRef(null)
+  const prevRunningRef = useRef(false)
+  const prevCompletedRef = useRef(null)
+  const prevPdfCountRef = useRef(null)
 
   function showToast(message, type = 'info') {
     setToast({ message, type })
@@ -66,19 +69,38 @@ export default function App() {
       .finally(() => setAuthLoading(false))
   }, [])
 
-  // 2. Load data & status when user is authenticated
+  // 2. Load data & status when user is authenticated + auto-refresh on tab focus
   useEffect(() => {
     if (!user) return
 
     loadAllData()
 
-    // Poll status periodically (faster when running)
     const interval = setInterval(() => {
       fetchStatus()
     }, 2000)
 
-    return () => clearInterval(interval)
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        fetchStatus()
+        fetchResults()
+      }
+    }
+    window.addEventListener('focus', handleVisibilityOrFocus)
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus)
+
+    return () => {
+      clearInterval(interval)
+      window.removeEventListener('focus', handleVisibilityOrFocus)
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus)
+    }
   }, [user])
+
+  // Refresh results when switching views so tables/charts stay up-to-date
+  useEffect(() => {
+    if (!user) return
+    fetchStatus()
+    fetchResults()
+  }, [currentTab])
 
   async function loadAllData() {
     setRefreshing(true)
@@ -103,9 +125,22 @@ export default function App() {
       const res = await fetch('/api/status', { cache: 'no-store' })
       if (res.ok) {
         const data = await res.json()
+        const wasRunning = prevRunningRef.current
+        const prevCompleted = prevCompletedRef.current
+        const prevPdfCount = prevPdfCountRef.current
+
+        prevRunningRef.current = Boolean(data.is_running)
+        prevCompletedRef.current = data.completed
+        prevPdfCountRef.current = data.pdf_count
+
         setScraperStatus(data)
-        // If scraper was running and just finished, reload results
-        if (scraperStatus.is_running && !data.is_running) {
+
+        const progressChanged =
+          (prevCompleted !== null && data.completed !== prevCompleted) ||
+          (prevPdfCount !== null && data.pdf_count !== prevPdfCount)
+        const justFinished = wasRunning && !data.is_running
+
+        if (justFinished || progressChanged) {
           fetchResults()
         }
       }
@@ -142,6 +177,9 @@ export default function App() {
     setCurrentTab('dashboard')
     setResults([])
     setScraperStatus(emptyStatus)
+    prevRunningRef.current = false
+    prevCompletedRef.current = null
+    prevPdfCountRef.current = null
     showToast('Logged out successfully.', 'info')
   }
 

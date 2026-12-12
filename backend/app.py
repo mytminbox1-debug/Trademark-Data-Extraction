@@ -498,7 +498,19 @@ def run_scraping_worker(generation=None, username: str = ""):
 
 @app.route("/")
 def index():
-    return send_from_directory(os.path.join(PROJECT_ROOT, "static", "react"), "index.html")
+    resp = send_from_directory(os.path.join(PROJECT_ROOT, "static", "react"), "index.html")
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    resp.headers["Pragma"] = "no-cache"
+    resp.headers["Expires"] = "0"
+    return resp
+
+
+@app.after_request
+def add_no_cache_headers(response):
+    if request.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+    return response
 
 
 @app.route("/api/status", methods=["GET"])
