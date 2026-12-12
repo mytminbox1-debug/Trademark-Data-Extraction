@@ -18,7 +18,7 @@ HAVE_FITZ = False
 HAVE_PYPDF = False
 fitz = None
 
-if sys.version_info < (3, 13):
+if sys.platform != "win32" or sys.version_info < (3, 13):
     try:
         import fitz
         HAVE_FITZ = True
@@ -659,7 +659,11 @@ class JournalPDFExtractor:
             applicant_name = m_app_name.group(1).strip() if m_app_name else None
 
             # Applicant Address
-            m_addr = re.search(r'Proprietor\s*/\s*Applicant\s*Address\s*\n\s*([^\n\r]+(?:\n[^\n\r]+)?)', text, re.IGNORECASE)
+            m_addr = re.search(
+                r'Proprietor\s*/\s*Applicant\s*Address\s*\n\s*([^\n\r]+(?:\n(?!.*Type\s*of\s*Applicant)[^\n\r]+)?)',
+                text,
+                re.IGNORECASE,
+            )
             applicant_address = m_addr.group(1).strip().replace("\n", " ") if m_addr else None
 
             # Applicant Type

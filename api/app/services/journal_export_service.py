@@ -11,6 +11,7 @@ from datetime import datetime
 from typing import Optional, List, Generator
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 import pandas as pd
 from PIL import Image, ImageDraw, ImageFont
 
@@ -87,6 +88,13 @@ def _create_fallback_wordmark(trademark_name: str) -> io.BytesIO:
     return buf
 
 
+def _sanitize_excel_value(val):
+    """Strips illegal XML control characters rejected by openpyxl worksheets."""
+    if isinstance(val, str):
+        return ILLEGAL_CHARACTERS_RE.sub("", val)
+    return val
+
+
 def export_journal_to_excel(
     db: Session,
     journal_number: Optional[str] = None,
@@ -134,23 +142,23 @@ def export_journal_to_excel(
         img_url = f"{clean_base}/downloads/{r.image_path}" if r.image_path else ""
 
         data_rows.append({
-            "Application Number": r.application_number,
-            "Trademark Name": r.trademark_name or "",
+            "Application Number": _sanitize_excel_value(r.application_number),
+            "Trademark Name": _sanitize_excel_value(r.trademark_name or ""),
             "Class": r.class_number or "",
             "Filing Date": str(r.filing_date) if r.filing_date else "",
-            "Applicant Name": r.applicant_name or "",
-            "Applicant Type": r.applicant_type or "",
-            "Applicant Address": r.applicant_address or "",
-            "Attorney Name": r.attorney_name or "",
-            "Attorney Address": r.attorney_address or "",
-            "Used Since": r.used_since or "",
-            "Office Location": r.office_location or "",
-            "Goods & Services": r.goods_services or "",
-            "Associated With": r.associated_with or "",
+            "Applicant Name": _sanitize_excel_value(r.applicant_name or ""),
+            "Applicant Type": _sanitize_excel_value(r.applicant_type or ""),
+            "Applicant Address": _sanitize_excel_value(r.applicant_address or ""),
+            "Attorney Name": _sanitize_excel_value(r.attorney_name or ""),
+            "Attorney Address": _sanitize_excel_value(r.attorney_address or ""),
+            "Used Since": _sanitize_excel_value(r.used_since or ""),
+            "Office Location": _sanitize_excel_value(r.office_location or ""),
+            "Goods & Services": _sanitize_excel_value(r.goods_services or ""),
+            "Associated With": _sanitize_excel_value(r.associated_with or ""),
             "Page Number": r.page_number or "",
-            "Photo Filename": photo_filename,
-            "Photo Path In ZIP": f"photos/{photo_filename}",
-            "Image URL": img_url,
+            "Photo Filename": _sanitize_excel_value(photo_filename),
+            "Photo Path In ZIP": _sanitize_excel_value(f"photos/{photo_filename}"),
+            "Image URL": _sanitize_excel_value(img_url),
         })
 
     df = pd.DataFrame(data_rows)
